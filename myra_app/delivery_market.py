@@ -301,7 +301,7 @@ def refresh_once(limit=80, stop=None, db=DB):
                     refresh_paper(db)
                 except Exception as exc:
                     result["paper_error"] = str(exc)[:200]
-                result.update(state="partial" if errors or reports["errors"] or result["failures"] else "checked",
+                result.update(state="partial" if errors or reports["errors"] or result["failures"] or result.get("paper_error") else "checked",
                               catalog_errors=errors,finished=now().isoformat())
             except Exception as exc:
                 result = {"state":"error","error":str(exc)[:300],"finished":now().isoformat()}

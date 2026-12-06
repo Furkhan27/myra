@@ -24,3 +24,5 @@ Optional VANTAGE_AI_PROVIDER (groq, xai, gemini), VANTAGE_AI_MODEL, VANTAGE_AI_K
 6. Resize browser to mobile width; check navigation, forms and horizontally scrollable tables.
 
 Release 1 BSE price coverage, ownership/pledging coverage, licensed feed availability, full prospective testing and hosted deployment are outstanding. Do not expose the development server or assume strategy profitability.
+
+The mocked cloud orchestration test exercises six-call deep research, a specialist HTTP 429, partial synthesis, quick research and rejection of a second over-budget batch without network calls. Live provider testing is still necessary.
