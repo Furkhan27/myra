@@ -82,3 +82,9 @@ def company_evidence(payload: dict):
         return refresh(ticker)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.get("/portfolio")
+def portfolio():
+    from myra_app.delivery_portfolio import portfolio as local_portfolio
+    return local_portfolio()

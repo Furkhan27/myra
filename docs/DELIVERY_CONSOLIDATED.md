@@ -50,3 +50,5 @@ Remaining: live NSE report verification and corporate-action
 reconciliation, source-verified financial statements/news/promoter data,
 complete BSE/NSE coverage, validated portfolio backtest and calibrated
 models, security/dependency and end-to-end validation.
+
+Focused portfolio uses the existing holdings store, reads only local prices, prefers the latest official NSE closing report when available, and withholds totals when any quote is absent. Legacy portfolio analytics remain available by direct route but are not validated. Edit/remove actions change the tracker only, not broker orders.

@@ -33,6 +33,7 @@ import ScannerPresetsPanel from './components/ScannerPresetsPanel';
 import Navbar from './components/Navbar';
 import DeliveryResearch from './views/DeliveryResearch';
 import StockResearch from './views/StockResearch';
+import DeliveryPortfolio from './views/DeliveryPortfolio';
 import { LiveRegion } from './components/LiveRegion';
 const MLLabView = lazy(() => import('./views/MLLabView'));
 const LaunchpadScannerView = lazy(() => import('./views/LaunchpadScanner'));
@@ -303,7 +304,7 @@ export default function App() {
             </div>
           ))}
 
-          {schedulerUnhealthy && !["/home","/swing","/quality","/stock-research","/trade-replay"].includes(location.pathname) && (
+          {schedulerUnhealthy && !["/home","/swing","/quality","/stock-research","/trade-replay","/portfolio"].includes(location.pathname) && (
             <div
               role="alert"
               data-testid="scheduler-degraded-banner"
@@ -335,7 +336,8 @@ export default function App() {
                   const target = TABS.find(t => t.id === tab);
                   if (target) navigate(target.path);
                 }} />} />
-                <Route path="/portfolio" element={<PortfolioView />} />
+                <Route path="/portfolio" element={<DeliveryPortfolio />} />
+                <Route path="/portfolio-legacy" element={<PortfolioView />} />
                 <Route path="/ml-lab" element={<LazyLoadView><MLLabView lib={librarian} /></LazyLoadView>} />
                 <Route path="/launchpad-scanner" element={<LazyLoadView><LaunchpadScannerView lib={librarian} onNavigate={(tab, symbol) => {
                   const target = TABS.find(t => t.id === tab);
