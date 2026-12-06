@@ -295,7 +295,7 @@ def cloud_generate(payload: dict):
     if payload.get("consent") is not True:
         raise HTTPException(status_code=422,detail="Explicit external research consent required.")
     try:
-        return generate(ticker)
+        return generate(ticker,mode=payload.get("mode","quick"))
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
