@@ -1,4 +1,4 @@
-"""Read-only research API; no writes or external calls."""
+"""Local research, watchlist and planning API with explicit provider refresh."""
 from fastapi import APIRouter, HTTPException, Query
 
 from myra_app import delivery_research as research
@@ -100,15 +100,18 @@ def watchlist():
 def watchlist_add(payload: dict):
     from myra_app.delivery_watchlist import add
     try:
-        return add(payload.get("text",""))
+        return add(payload.get("text",""),group_id=payload.get("group_id","default"))
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
 
 @router.delete("/watchlist/{ticker}")
-def watchlist_remove(ticker: str):
+def watchlist_remove(ticker: str, group_id: str = "default"):
     from myra_app.delivery_watchlist import remove
-    remove(ticker.upper())
+    try:
+        remove(ticker.upper(),group_id=group_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
     return {"status":"ok"}
 
 
@@ -141,4 +144,43 @@ def plan_create(payload: dict):
 def plan_delete(ident: str):
     from myra_app.delivery_plans import delete
     delete(ident)
+    return {"status":"ok"}
+
+
+@router.post("/watchlists")
+def watchlist_create(payload: dict):
+    from myra_app.delivery_watchlist import save_group
+    try:
+        return save_group(payload.get("name"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.put("/watchlists/{ident}")
+def watchlist_rename(ident: str, payload: dict):
+    from myra_app.delivery_watchlist import save_group
+    try:
+        return save_group(payload.get("name"),ident)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.delete("/watchlists/{ident}")
+def watchlist_delete(ident: str):
+    from myra_app.delivery_watchlist import delete_group
+    try:
+        delete_group(ident)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+    return {"status":"ok"}
+
+
+@router.post("/watchlists/transfer")
+def watchlist_transfer(payload: dict):
+    from myra_app.delivery_watchlist import transfer
+    try:
+        transfer(payload.get("source"),payload.get("destination"),
+                 str(payload.get("ticker","")).upper(),payload.get("move",False))
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
     return {"status":"ok"}

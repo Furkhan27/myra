@@ -14,47 +14,59 @@ from myra_app import delivery_research as core
 from myra_app import delivery_intelligence as intel
 from myra_app.watchlist_rules import parse_symbols, assess, MAX_WATCH, TICKER
 
+from myra_app import watchlist_store as store
+
 DB=core.DB
 
 
 def init(conn):
-    conn.executescript("""
-      CREATE TABLE IF NOT EXISTS daily_watchlist (
-        ticker TEXT PRIMARY KEY, added TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS watch_news (
+    store.init(conn)
+    conn.execute("""CREATE TABLE IF NOT EXISTS watch_news (
         ticker TEXT PRIMARY KEY, checked TEXT NOT NULL, retrieved TEXT,
         headlines TEXT, error TEXT
-      );
-    """)
+    )""")
 
 
 def tickers(conn, monitored_only=False):
     init(conn)
     if monitored_only and not market.get_state(conn,"watch_monitor",False):
         return []
-    return [r[0] for r in conn.execute("SELECT ticker FROM daily_watchlist ORDER BY added,ticker")]
+    return store.tickers(conn)
 
 
-def add(text, db=DB):
+def add(text, db=DB, group_id=store.DEFAULT):
     if not isinstance(text,str) or len(text)>30000:
         raise ValueError("Paste a list of stock symbols (maximum 500).")
     good,bad=parse_symbols(text)
     with closing(market.connect(db)) as conn:
-        existing=set(tickers(conn))
-        if len(existing.union(good))>MAX_WATCH:
-            raise ValueError("Watchlist limit is 500 unique securities.")
-        with conn:
-            conn.executemany("INSERT OR IGNORE INTO daily_watchlist VALUES (?,?)",
-                             [(s,market.now().isoformat()) for s in good])
-    return {"added":len(set(good)-existing),"rejected":bad}
+        init(conn)
+        added=store.add_members(conn,group_id,good,market.now().isoformat(),MAX_WATCH)
+    return {"added":added,"rejected":bad}
 
 
-def remove(ticker,db=DB):
+def remove(ticker,db=DB,group_id=store.DEFAULT):
     with closing(market.connect(db)) as conn:
         init(conn)
-        with conn:
-            conn.execute("DELETE FROM daily_watchlist WHERE ticker=?",(ticker,))
+        store.remove_member(conn,group_id,ticker)
+
+
+def save_group(name,ident=None,db=DB):
+    with closing(market.connect(db)) as conn:
+        init(conn)
+        return store.save_group(conn,name,market.now().isoformat(),ident)
+
+
+def delete_group(ident,db=DB):
+    with closing(market.connect(db)) as conn:
+        init(conn)
+        store.delete_group(conn,ident)
+
+
+def transfer(source,destination,ticker,move,db=DB):
+    with closing(market.connect(db)) as conn:
+        init(conn)
+        store.transfer(conn,source,destination,ticker,move,market.now().isoformat())
+
 
 
 def monitoring(enabled,db=DB):
@@ -99,6 +111,8 @@ def dashboard(db=DB,expected=None):
     with closing(market.connect(db)) as cache,closing(core.ro("myra_technical.db",db)) as tech,closing(core.ro("myra_valuation.db",db)) as val:
         val.row_factory=sqlite3.Row
         symbols=tickers(cache)
+        memberships=store.members(cache)
+        lists=store.groups(cache)
         medians=sector_medians(val,cache)
         for ticker in symbols:
             bars,source=intel.bars_for(ticker,db,65,(tech,cache))
@@ -108,7 +122,7 @@ def dashboard(db=DB,expected=None):
             assessment=assess(technical,f,price_date,expected,now,medians.get(f.get("sector")))
             news=cache.execute("SELECT retrieved,headlines,error,checked FROM watch_news WHERE ticker=?",(ticker,)).fetchone()
             attempt=cache.execute("SELECT checked,error FROM attempts WHERE ticker=?",(ticker,)).fetchone()
-            rows.append({"ticker":ticker,"symbol":ticker[:-3],"price_date":price_date,
+            rows.append({"ticker":ticker,"group_ids":memberships.get(ticker,[]),"symbol":ticker[:-3],"price_date":price_date,
                 "price_source":source,"last_close":core.positive(bars[-1][4]) if bars else None,"technical":technical,
                 "fundamentals":{k:core.finite(f.get(k)) for k in ("roe","sales_growth","profit_growth","pe","debt_to_equity")},
                 "sector":f.get("sector"),"fundamentals_date":f.get("last_updated"),
@@ -120,7 +134,7 @@ def dashboard(db=DB,expected=None):
     rows.sort(key=lambda r:(r["swing_status"]!="Review swing setup",r["long_status"]!="Review long-term quality",r["ticker"]))
     return {"expected_session":expected,"generated":now.isoformat(),"monitoring":enabled,
             "worker_enabled":__import__("os").getenv("MYRA_DELIVERY_AUTO_SYNC")=="1",
-            "rows":rows,"notes":"Provisional research filters, not buy/sell signals. Prices must match the expected completed session. Missing data is not a positive signal. Financial snapshots and headlines are unverified secondary-source information."}
+            "groups":lists,"rows":rows,"notes":"Provisional research filters, not buy/sell signals. Prices must match the expected completed session. Missing data is not a positive signal. Financial snapshots and headlines are unverified secondary-source information."}
 
 
 def refresh_news(conn,stop=None,limit=20):
