@@ -1,0 +1,267 @@
+"""Independent Yahoo daily cache and exchange security discovery.
+
+Never append vendor candles to the existing EOD2 adjusted series. No portfolio
+symbols, credentials, broker connections or intraday data are used.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+import sqlite3
+import threading
+import time
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from myra_app.delivery_research import DB, finite, positive
+from myra_app.local_data_sync import snapshot
+
+IST = timezone(timedelta(hours=5, minutes=30))
+NSE = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
+BSE = "https://api.bseindia.com/BseIndiaAPI/api/ListofScripData/w"
+ISIN = re.compile(r"^INE[A-Z0-9]{9}$")
+SYMBOL = re.compile(r"^[A-Z0-9&_-]{1,40}$")
+LOCK = threading.Lock()
+
+
+def now():
+    return datetime.now(IST)
+
+
+def connect(db=DB):
+    path = Path(db) / "delivery_market.db"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS securities (
+      exchange TEXT NOT NULL, symbol TEXT NOT NULL, isin TEXT NOT NULL,
+      name TEXT, ticker TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY(exchange,symbol)
+    );
+    CREATE TABLE IF NOT EXISTS prices (
+      ticker TEXT NOT NULL, date TEXT NOT NULL, open REAL NOT NULL,
+      high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL, volume REAL,
+      PRIMARY KEY(ticker,date)
+    );
+    CREATE TABLE IF NOT EXISTS snapshots (
+      ticker TEXT PRIMARY KEY, retrieved TEXT NOT NULL, data TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS attempts (
+      ticker TEXT PRIMARY KEY, checked TEXT NOT NULL, error TEXT
+    );
+    CREATE TABLE IF NOT EXISTS state (
+      key TEXT PRIMARY KEY, value TEXT NOT NULL
+    );
+    """)
+    return conn
+
+
+def set_state(conn, key, value):
+    with conn:
+        conn.execute("INSERT INTO state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                     (key, json.dumps(value)))
+
+
+def get_state(conn, key, default=None):
+    row = conn.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else default
+
+
+def nse_records(body):
+    reader = csv.DictReader(io.StringIO(body.lstrip("\ufeff")))
+    records = []
+    for raw in reader:
+        row = {k.strip().upper(): str(v or "").strip() for k, v in raw.items() if k}
+        symbol, isin = row.get("SYMBOL", "").upper(), row.get("ISIN NUMBER", "").upper()
+        if row.get("SERIES") not in ("EQ", "BE", "BZ") or not SYMBOL.fullmatch(symbol) or not ISIN.fullmatch(isin):
+            continue
+        records.append(("NSE", symbol, isin, row.get("NAME OF COMPANY"), symbol + ".NS"))
+    return records
+
+
+def bse_records(body):
+    if not isinstance(body, list):
+        raise ValueError("Unexpected BSE response")
+    records = []
+    for raw in body:
+        row = {str(k).upper(): str(v or "").strip() for k, v in raw.items()}
+        code = row.get("SCRIP_CD") or row.get("SCRIPCODE") or row.get("SECURITY_CODE")
+        isin = (row.get("ISIN_NUMBER") or row.get("ISIN") or "").upper()
+        if not code or not re.fullmatch(r"\d{6}", code) or not ISIN.fullmatch(isin):
+            continue
+        if row.get("STATUS", "Active").lower() != "active":
+            continue
+        records.append(("BSE", code, isin, row.get("SCRIP_NAME") or row.get("ISSUER_NAME"), code + ".BO"))
+    return records
+
+
+def replace_catalog(conn, exchange, records):
+    # Reject partial/HTML/schema-changed responses before modifying current data.
+    if len({r[1] for r in records}) < 500 or any(r[0] != exchange for r in records):
+        raise ValueError(f"{exchange} catalog unexpectedly small or invalid")
+    with conn:
+        conn.execute("UPDATE securities SET active=0 WHERE exchange=?", (exchange,))
+        conn.executemany("""INSERT INTO securities(exchange,symbol,isin,name,ticker,active)
+            VALUES (?,?,?,?,?,1) ON CONFLICT(exchange,symbol) DO UPDATE SET
+            isin=excluded.isin,name=excluded.name,ticker=excluded.ticker,active=1""", records)
+    set_state(conn, "catalog_" + exchange, now().isoformat())
+
+
+def refresh_catalog(conn):
+    import requests
+    errors = {}
+    headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json,text/csv,*/*"}
+    for exchange in ("NSE", "BSE"):
+        stamp = get_state(conn, "catalog_" + exchange)
+        if stamp and datetime.fromisoformat(stamp) > now() - timedelta(days=7):
+            continue
+        try:
+            if exchange == "NSE":
+                r = requests.get(NSE, headers=headers, timeout=25)
+                r.raise_for_status()
+                records = nse_records(r.text)
+            else:
+                r = requests.get(BSE, params={"Group": "", "Scripcode": "", "industry": "",
+                    "segment": "Equity", "status": "Active"},
+                    headers={**headers, "Referer": "https://www.bseindia.com/"}, timeout=25)
+                r.raise_for_status()
+                records = bse_records(r.json())
+            replace_catalog(conn, exchange, records)
+        except Exception as exc:
+            errors[exchange] = str(exc)[:300]
+    return errors
+
+
+def eligible(conn):
+    # One company/security per ISIN, NSE preferred. BSE-only kept distinct.
+    rows = conn.execute("SELECT * FROM securities WHERE active=1 ORDER BY CASE exchange WHEN 'NSE' THEN 0 ELSE 1 END,symbol").fetchall()
+    seen = set()
+    result = []
+    for row in rows:
+        if row["isin"] not in seen:
+            seen.add(row["isin"])
+            result.append(dict(row))
+    return result
+
+
+def extract_bars(frame, today=None):
+    """A single internally consistent split-adjusted vendor snapshot."""
+    today = today or now()
+    rows = []
+    for stamp, row in frame.iterrows():
+        date = stamp.date()
+        if date > today.date() or (date == today.date() and today.hour < 19):
+            continue
+        o,h,l,c = (positive(row.get(k)) for k in ("Open","High","Low","Close"))
+        v = finite(row.get("Volume"))
+        if None in (o,h,l,c) or h < max(o,c) or l > min(o,c) or h < l:
+            continue
+        rows.append((date.isoformat(),o,h,l,c,v if v is not None and v >= 0 else None))
+    return sorted({r[0]:r for r in rows}.values())
+
+
+def replace_prices(conn, ticker, bars):
+    if len(bars) < 50:
+        raise ValueError("Fewer than 50 valid daily bars; previous cache retained")
+    old = conn.execute("SELECT MAX(date),COUNT(*) FROM prices WHERE ticker=?", (ticker,)).fetchone()
+    if old[0] and (bars[-1][0] < old[0] or len(bars) < old[1] * 0.75):
+        raise ValueError("Vendor response regressed; previous cache retained")
+    with conn:
+        conn.execute("DELETE FROM prices WHERE ticker=?", (ticker,))
+        conn.executemany("INSERT INTO prices VALUES (?,?,?,?,?,?,?)", [(ticker,*r) for r in bars])
+
+
+def refresh_batch(conn, limit=80, stop=None):
+    import yfinance as yf
+    candidates = eligible(conn)
+    attempts = {r["ticker"]:r["checked"] for r in conn.execute("SELECT ticker,checked FROM attempts")}
+    cutoff = (now() - timedelta(hours=22)).isoformat()
+    pending = sorted((r for r in candidates if attempts.get(r["ticker"], "") < cutoff),
+                     key=lambda r: (attempts.get(r["ticker"], ""),r["exchange"]!="NSE",r["symbol"]))
+    counts = {"attempted":0,"prices_updated":0,"fundamentals_updated":0,"failures":0}
+    for row in pending[:limit]:
+        if stop is not None and stop.is_set():
+            break
+        ticker = row["ticker"]
+        error = None
+        counts["attempted"] += 1
+        try:
+            obj = yf.Ticker(ticker)
+            bars = extract_bars(obj.history(period="1y", interval="1d", auto_adjust=False,
+                                           actions=False, timeout=20))
+            replace_prices(conn,ticker,bars)
+            counts["prices_updated"] += 1
+            snap = conn.execute("SELECT retrieved FROM snapshots WHERE ticker=?", (ticker,)).fetchone()
+            if not snap or snap[0] < (now()-timedelta(days=7)).isoformat():
+                info = obj.info
+                data = snapshot(info)
+                data["report_period"] = None
+                with conn:
+                    conn.execute("INSERT INTO snapshots VALUES (?,?,?) ON CONFLICT(ticker) DO UPDATE SET retrieved=excluded.retrieved,data=excluded.data",
+                                 (ticker,now().isoformat(),json.dumps(data,allow_nan=False)))
+                counts["fundamentals_updated"] += 1
+        except Exception as exc:
+            error = str(exc)[:300]
+            counts["failures"] += 1
+        with conn:
+            conn.execute("INSERT INTO attempts VALUES (?,?,?) ON CONFLICT(ticker) DO UPDATE SET checked=excluded.checked,error=excluded.error",
+                         (ticker,now().isoformat(),error))
+        if error and any(x in error.lower() for x in ("rate limit","too many requests","429")):
+            break
+        if stop is not None:
+            if stop.wait(2):
+                break
+        else:
+            time.sleep(2)
+    return counts
+
+
+def refresh_once(limit=80, stop=None, db=DB):
+    if not LOCK.acquire(blocking=False):
+        return {"state":"already running"}
+    try:
+        with closing(connect(db)) as conn:
+            set_state(conn,"sync",{"state":"running","started":now().isoformat()})
+            try:
+                errors = refresh_catalog(conn)
+                result = refresh_batch(conn,limit,stop)
+                result.update(state="partial" if errors or result["failures"] else "checked",
+                              catalog_errors=errors,finished=now().isoformat())
+            except Exception as exc:
+                result = {"state":"error","error":str(exc)[:300],"finished":now().isoformat()}
+            set_state(conn,"sync",result)
+            return result
+    finally:
+        LOCK.release()
+
+
+def worker(stop):
+    """Startup catch-up, then bounded hourly attempts; no promise of daily completeness."""
+    while not stop.is_set():
+        try:
+            refresh_once(stop=stop)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Delivery refresh failed")
+        stop.wait(3600)
+
+
+def coverage(db=DB):
+    with closing(connect(db)) as conn:
+        rows = eligible(conn)
+        latest = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
+        have = {r[0] for r in conn.execute("SELECT ticker FROM prices WHERE date=?", (latest,))}
+        snap = {r[0] for r in conn.execute("SELECT ticker FROM snapshots")}
+        return {"NSE":sum(r["exchange"]=="NSE" for r in rows),
+                "BSE_only":sum(r["exchange"]=="BSE" for r in rows),
+                "catalog_total":len(rows),"price_latest":latest,
+                "prices_latest":sum(r["ticker"] in have for r in rows),
+                "fundamental_count":sum(r["ticker"] in snap for r in rows),
+                "sync":get_state(conn,"sync",{"state":"not started"}),
+                "catalog_nse":get_state(conn,"catalog_NSE"),
+                "catalog_bse":get_state(conn,"catalog_BSE")}
