@@ -1,0 +1,152 @@
+"""Local watchlist and daily public-company research.
+
+Watchlist symbols are sent individually to the public provider only after
+monitoring is enabled. No portfolio, login or brokerage access.
+"""
+import json
+from contextlib import closing
+from datetime import timedelta
+from statistics import median
+from collections import defaultdict
+
+from myra_app import delivery_market as market
+from myra_app import delivery_research as core
+from myra_app import delivery_intelligence as intel
+from myra_app.watchlist_rules import parse_symbols, assess, MAX_WATCH, TICKER
+
+DB=core.DB
+
+
+def init(conn):
+    conn.executescript("""
+      CREATE TABLE IF NOT EXISTS daily_watchlist (
+        ticker TEXT PRIMARY KEY, added TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS watch_news (
+        ticker TEXT PRIMARY KEY, checked TEXT NOT NULL, retrieved TEXT,
+        headlines TEXT, error TEXT
+      );
+    """)
+
+
+def tickers(conn, monitored_only=False):
+    init(conn)
+    if monitored_only and not market.get_state(conn,"watch_monitor",False):
+        return []
+    return [r[0] for r in conn.execute("SELECT ticker FROM daily_watchlist ORDER BY added,ticker")]
+
+
+def add(text, db=DB):
+    if not isinstance(text,str) or len(text)>30000:
+        raise ValueError("Paste a list of stock symbols (maximum 500).")
+    good,bad=parse_symbols(text)
+    with closing(market.connect(db)) as conn:
+        existing=set(tickers(conn))
+        if len(existing.union(good))>MAX_WATCH:
+            raise ValueError("Watchlist limit is 500 unique securities.")
+        with conn:
+            conn.executemany("INSERT OR IGNORE INTO daily_watchlist VALUES (?,?)",
+                             [(s,market.now().isoformat()) for s in good])
+    return {"added":len(set(good)-existing),"rejected":bad}
+
+
+def remove(ticker,db=DB):
+    with closing(market.connect(db)) as conn:
+        init(conn)
+        with conn:
+            conn.execute("DELETE FROM daily_watchlist WHERE ticker=?",(ticker,))
+
+
+def monitoring(enabled,db=DB):
+    with closing(market.connect(db)) as conn:
+        market.set_state(conn,"watch_monitor",bool(enabled))
+
+
+def expected_session():
+    try:
+        from myra_app.data_readiness import _expected_date
+        return _expected_date()
+    except Exception:
+        return None
+
+
+def sector_medians(val,cache):
+    groups=defaultdict(list)
+    seen=set()
+    for row in val.execute("SELECT symbol,sector,pe FROM fundamentals"):
+        p=core.positive(row["pe"])
+        if p and row["sector"]:
+            groups[row["sector"]].append(p)
+            seen.add(row["symbol"]+".NS")
+    for row in cache.execute("SELECT ticker,data FROM snapshots"):
+        if row[0] in seen:
+            continue
+        f=json.loads(row[1])
+        p=core.positive(f.get("pe"))
+        if p and f.get("sector"):
+            groups[f["sector"]].append(p)
+    return {s:median(values) for s,values in groups.items() if len(values)>=5}
+
+
+def dashboard(db=DB,expected=None):
+    import sqlite3
+    expected=expected if expected is not None else expected_session()
+    now=market.now()
+    rows=[]
+    with closing(market.connect(db)) as cache,closing(core.ro("myra_technical.db",db)) as tech,closing(core.ro("myra_valuation.db",db)) as val:
+        val.row_factory=sqlite3.Row
+        symbols=tickers(cache)
+        medians=sector_medians(val,cache)
+        for ticker in symbols:
+            bars,source=intel.bars_for(ticker,db,65,(tech,cache))
+            technical=intel.metrics(bars)
+            f=intel.fundamentals_for(ticker,db,(val,cache))
+            price_date=bars[-1][0] if bars else None
+            assessment=assess(technical,f,price_date,expected,now,medians.get(f.get("sector")))
+            news=cache.execute("SELECT retrieved,headlines,error,checked FROM watch_news WHERE ticker=?",(ticker,)).fetchone()
+            attempt=cache.execute("SELECT checked,error FROM attempts WHERE ticker=?",(ticker,)).fetchone()
+            rows.append({"ticker":ticker,"symbol":ticker[:-3],"price_date":price_date,
+                "price_source":source,"technical":technical,
+                "fundamentals":{k:core.finite(f.get(k)) for k in ("roe","sales_growth","profit_growth","pe","debt_to_equity")},
+                "sector":f.get("sector"),"fundamentals_date":f.get("last_updated"),
+                "news":json.loads(news[1]) if news and news[1] else [],
+                "news_retrieved":news[0] if news else None,"news_error":news[2] if news else None,
+                "news_checked":news[3] if news else None,"price_checked":attempt[0] if attempt else None,
+                "price_error":attempt[1] if attempt else None,**assessment})
+        enabled=market.get_state(cache,"watch_monitor",False)
+    rows.sort(key=lambda r:(r["swing_status"]!="Review swing setup",r["long_status"]!="Review long-term quality",r["ticker"]))
+    return {"expected_session":expected,"generated":now.isoformat(),"monitoring":enabled,
+            "worker_enabled":__import__("os").getenv("MYRA_DELIVERY_AUTO_SYNC")=="1",
+            "rows":rows,"notes":"Provisional research filters, not buy/sell signals. Prices must match the expected completed session. Missing data is not a positive signal. Financial snapshots and headlines are unverified secondary-source information."}
+
+
+def refresh_news(conn,stop=None,limit=20):
+    """Priority watchlist news once per 24h, retaining last successful data on error."""
+    import yfinance as yf
+    from myra_app.delivery_evidence import safe_news
+    init(conn)
+    cutoff=(market.now()-timedelta(hours=22)).isoformat()
+    checks={r[0]:r[1] for r in conn.execute("SELECT ticker,checked FROM watch_news")}
+    symbols=sorted(tickers(conn,True),key=lambda t:(checks.get(t,""),t))
+    count=0
+    for ticker in [t for t in symbols if checks.get(t,"")<cutoff][:limit]:
+        if stop is not None and stop.is_set():
+            break
+        now=market.now().isoformat()
+        try:
+            items=safe_news(yf.Ticker(ticker).news or [])
+            with conn:
+                conn.execute("""INSERT INTO watch_news VALUES (?,?,?,?,NULL)
+                 ON CONFLICT(ticker) DO UPDATE SET checked=excluded.checked,retrieved=excluded.retrieved,
+                 headlines=excluded.headlines,error=NULL""",(ticker,now,now,json.dumps(items)))
+            count+=1
+        except Exception as exc:
+            error=str(exc)[:300]
+            with conn:
+                conn.execute("""INSERT INTO watch_news(ticker,checked,error) VALUES (?,?,?)
+                 ON CONFLICT(ticker) DO UPDATE SET checked=excluded.checked,error=excluded.error""",(ticker,now,error))
+            if any(v in error.lower() for v in ("rate limit","429","too many requests")):
+                break
+        if stop is not None and stop.wait(1):
+            break
+    return count

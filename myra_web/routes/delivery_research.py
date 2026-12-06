@@ -88,3 +88,35 @@ def company_evidence(payload: dict):
 def portfolio():
     from myra_app.delivery_portfolio import portfolio as local_portfolio
     return local_portfolio()
+
+
+@router.get("/watchlist")
+def watchlist():
+    from myra_app.delivery_watchlist import dashboard
+    return dashboard()
+
+
+@router.post("/watchlist")
+def watchlist_add(payload: dict):
+    from myra_app.delivery_watchlist import add
+    try:
+        return add(payload.get("text",""))
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.delete("/watchlist/{ticker}")
+def watchlist_remove(ticker: str):
+    from myra_app.delivery_watchlist import remove
+    remove(ticker.upper())
+    return {"status":"ok"}
+
+
+@router.post("/watchlist/monitor")
+def watchlist_monitor(payload: dict):
+    from myra_app.delivery_watchlist import monitoring
+    enabled=payload.get("enabled")
+    if not isinstance(enabled,bool):
+        raise HTTPException(status_code=422,detail="enabled must be true or false")
+    monitoring(enabled)
+    return {"enabled":enabled}
