@@ -54,6 +54,10 @@ def connect(db=DB):
     CREATE TABLE IF NOT EXISTS attempts (
       ticker TEXT PRIMARY KEY, checked TEXT NOT NULL, error TEXT
     );
+    CREATE TABLE IF NOT EXISTS nse_delivery (
+      symbol TEXT NOT NULL,date TEXT NOT NULL,series TEXT,close REAL,volume REAL,
+      delivery_qty REAL,delivery_pct REAL,PRIMARY KEY(symbol,date)
+    );
     CREATE TABLE IF NOT EXISTS state (
       key TEXT PRIMARY KEY, value TEXT NOT NULL
     );
@@ -229,8 +233,11 @@ def refresh_once(limit=80, stop=None, db=DB):
             set_state(conn,"sync",{"state":"running","started":now().isoformat()})
             try:
                 errors = refresh_catalog(conn)
+                from myra_app.delivery_nse_reports import refresh_reports
+                reports = refresh_reports(conn, now(), stop=stop)
                 result = refresh_batch(conn,limit,stop)
-                result.update(state="partial" if errors or result["failures"] else "checked",
+                result["official_reports"] = reports
+                result.update(state="partial" if errors or reports["errors"] or result["failures"] else "checked",
                               catalog_errors=errors,finished=now().isoformat())
             except Exception as exc:
                 result = {"state":"error","error":str(exc)[:300],"finished":now().isoformat()}
@@ -257,7 +264,10 @@ def coverage(db=DB):
         latest = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
         have = {r[0] for r in conn.execute("SELECT ticker FROM prices WHERE date=?", (latest,))}
         snap = {r[0] for r in conn.execute("SELECT ticker FROM snapshots")}
-        return {"NSE":sum(r["exchange"]=="NSE" for r in rows),
+        official=conn.execute("SELECT MAX(date) FROM nse_delivery").fetchone()[0]
+        official_count=conn.execute("SELECT COUNT(*) FROM nse_delivery WHERE date=? AND delivery_pct IS NOT NULL",(official,)).fetchone()[0]
+        return {"official_delivery_date":official,"official_delivery_count":official_count,
+                "NSE":sum(r["exchange"]=="NSE" for r in rows),
                 "BSE_only":sum(r["exchange"]=="BSE" for r in rows),
                 "catalog_total":len(rows),"price_latest":latest,
                 "prices_latest":sum(r["ticker"] in have for r in rows),

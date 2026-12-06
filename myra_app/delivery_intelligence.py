@@ -29,33 +29,47 @@ def listed(db=DB):
     return rows
 
 
-def bars_for(ticker, db=DB, limit=1260):
+def bars_for(ticker, db=DB, limit=1260, connections=None):
     """Use the newer complete series, never splice vendor price rows."""
-    rows = []
+    if connections is None:
+        with closing(core.ro("myra_technical.db",db)) as tech, closing(market.connect(db)) as cache:
+            return bars_for(ticker,db,limit,(tech,cache))
+    tech,cache=connections
+    rows=[]
     if ticker.endswith(".NS"):
-        with closing(core.ro("myra_technical.db", db)) as c:
-            rows = c.execute("""SELECT date,open,high,low,close,volume,delivery_pct
+        rows=tech.execute("""SELECT date,open,high,low,close,volume,delivery_pct
               FROM technical_data WHERE symbol=? ORDER BY date DESC LIMIT ?""",
               (ticker[:-3],limit)).fetchall()
-    with closing(market.connect(db)) as c:
-        vendor = c.execute("""SELECT date,open,high,low,close,volume,NULL
+    vendor=cache.execute("""SELECT date,open,high,low,close,volume,NULL
           FROM prices WHERE ticker=? ORDER BY date DESC LIMIT ?""",(ticker,limit)).fetchall()
-    if rows and (not vendor or rows[0][0] >= vendor[0][0]):
-        return list(reversed(rows)), "EOD2"
-    return list(reversed([tuple(r) for r in vendor])), "Yahoo daily cache"
+    if rows and (not vendor or rows[0][0]>=vendor[0][0]):
+        return list(reversed(rows)),"EOD2"
+    selected=list(reversed([tuple(r) for r in vendor]))
+    # Ratios do not depend on split-adjustment of the price series.
+    # Do not join raw traded/delivered share counts to adjusted candles.
+    if selected and ticker.endswith(".NS"):
+        delivery={r[0]:r[1] for r in cache.execute(
+            "SELECT date,delivery_pct FROM nse_delivery WHERE symbol=? AND date>=?",
+            (ticker[:-3],selected[0][0]))}
+        # Existing EOD2 ratios are a fallback for older dates.
+        old={r[0]:r[6] for r in rows if r[6] is not None}
+        selected=[(*r[:6],delivery.get(r[0],old.get(r[0]))) for r in selected]
+    return selected,"Yahoo daily cache"+(" + NSE/EOD2 delivery ratios" if ticker.endswith(".NS") else "")
 
 
-def fundamentals_for(ticker, db=DB):
-    local = None
+def fundamentals_for(ticker, db=DB, connections=None):
+    if connections is None:
+        with closing(core.ro("myra_valuation.db",db)) as val, closing(market.connect(db)) as cache:
+            return fundamentals_for(ticker,db,(val,cache))
+    val,cache=connections
+    local=None
     if ticker.endswith(".NS"):
-        with closing(core.ro("myra_valuation.db",db)) as c:
-            c.row_factory = __import__("sqlite3").Row
-            row = c.execute("SELECT * FROM fundamentals WHERE symbol=?",(ticker[:-3],)).fetchone()
-            if row:
-                local = dict(row)
-    with closing(market.connect(db)) as c:
-        row = c.execute("SELECT retrieved,data FROM snapshots WHERE ticker=?",(ticker,)).fetchone()
-    if row and (not local or not local.get("last_updated") or row[0] > local["last_updated"]):
+        val.row_factory=__import__("sqlite3").Row
+        row=val.execute("SELECT * FROM fundamentals WHERE symbol=?",(ticker[:-3],)).fetchone()
+        if row:
+            local=dict(row)
+    row=cache.execute("SELECT retrieved,data FROM snapshots WHERE ticker=?",(ticker,)).fetchone()
+    if row and (not local or not local.get("last_updated") or row[0]>local["last_updated"]):
         return {**json.loads(row[1]),"last_updated":row[0],"source":"Yahoo"}
     return {**local,"source":local.get("source_ms") or local.get("source_nse")} if local else {}
 
@@ -94,17 +108,18 @@ def swing(db=DB):
         other = c.execute("SELECT MAX(date) FROM prices").fetchone()[0]
     latest = max(x for x in (latest,other) if x) if latest or other else None
     evaluated, candidates = 0,[]
-    for item in items:
-        bars,source = bars_for(item["ticker"],db,65)
-        if not bars or bars[-1][0]!=latest:
-            continue
-        f=metrics(bars)
-        if f is None:
-            continue
-        evaluated+=1
-        if swing_eligible(f):
-            candidates.append({**f,"symbol":item["symbol"],"ticker":item["ticker"],
-                               "exchange":item["exchange"],"source":source})
+    with closing(core.ro("myra_technical.db",db)) as tech, closing(market.connect(db)) as cache:
+        for item in items:
+            bars,source = bars_for(item["ticker"],db,65,(tech,cache))
+            if not bars or bars[-1][0]!=latest:
+                continue
+            f=metrics(bars)
+            if f is None:
+                continue
+            evaluated+=1
+            if swing_eligible(f):
+                candidates.append({**f,"symbol":item["symbol"],"ticker":item["ticker"],
+                                   "exchange":item["exchange"],"source":source})
     candidates.sort(key=lambda r:(-r["score"],-r["return20"],r["ticker"]))
     return {"as_of":latest,"universe":len(items),"evaluated":evaluated,"matched":len(candidates),
             "candidates":candidates[:40],"method":"Daily trend + positive 5/20-session returns, at least 3 observed passes, median turnover ≥ ₹5 crore, ATR ≤ 5%, volume ratio ≥ 1. Missing delivery not scored; only latest stored market date. Rules are provisional, not calibrated."}
@@ -114,17 +129,18 @@ def quality(db=DB):
     items=listed(db)
     observed=[]
     cutoff=(date.today()-timedelta(days=45)).isoformat()
-    for item in items:
-        f=fundamentals_for(item["ticker"],db)
-        if not f or str(f.get("last_updated") or "")[:10]<cutoff:
-            continue
-        fields=("roe","sales_growth","profit_growth","pe","debt_to_equity","eps","net_margin","market_cap")
-        v={k:core.finite(f.get(k)) for k in fields}
-        if not all(v[k] is not None for k in ("roe","sales_growth","profit_growth","pe","eps")):
-            continue
-        if not core.positive(v["pe"]) or not core.positive(v["market_cap"]):
-            continue
-        observed.append({**item,**v,"sector":f.get("sector"),"last_updated":f.get("last_updated"),"source":f.get("source")})
+    with closing(core.ro("myra_valuation.db",db)) as val, closing(market.connect(db)) as cache:
+        for item in items:
+            f=fundamentals_for(item["ticker"],db,(val,cache))
+            if not f or str(f.get("last_updated") or "")[:10]<cutoff:
+                continue
+            fields=("roe","sales_growth","profit_growth","pe","debt_to_equity","eps","net_margin","market_cap")
+            v={k:core.finite(f.get(k)) for k in fields}
+            if not all(v[k] is not None for k in ("roe","sales_growth","profit_growth","pe","eps")):
+                continue
+            if not core.positive(v["pe"]) or not core.positive(v["market_cap"]):
+                continue
+            observed.append({**item,**v,"sector":f.get("sector"),"last_updated":f.get("last_updated"),"source":f.get("source")})
     peers=defaultdict(list)
     for r in observed:
         if r["sector"]:

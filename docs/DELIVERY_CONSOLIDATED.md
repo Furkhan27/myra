@@ -9,9 +9,11 @@ daily series (never merges price vendors), current exchange catalog and
 fundamental snapshots. Discovery deduplicates by ISIN, preferring NSE.
 Catalog responses are validated; coverage and errors are shown on Home.
 Hourly batches of up to 80 public securities do not guarantee complete daily
-coverage. BSE codes and provider availability need live verification. No
-delivery quantities are fabricated. Original EOD2 data must still be
-refreshed separately for legacy scanners/charts and delivery coverage.
+coverage. BSE codes and provider availability need live verification. No delivery quantities are fabricated. An independent official NSE report
+reader checks the last 46 calendar days in bounded batches, verifies report
+dates and delivery ratios, and joins ratios (not raw share counts) to newer
+Yahoo daily series. Original EOD2 data must still be refreshed separately
+for legacy scanners/charts. The exchange endpoint has not been live-tested.
 No real-time feed, broker, leverage, intraday, F&O or order execution.
 
 Swing and long-term screens have provisional stricter rules. Stock research
@@ -41,7 +43,7 @@ protected launcher and verify Home coverage, screens, stock brief, replay,
 position sizing and dummy portfolio. Ollama is optional; install a model
 separately if desired. No automatic dependency installs.
 
-Remaining: official daily NSE delivery ingestion and corporate-action
+Remaining: live NSE report verification and corporate-action
 reconciliation, source-verified financial statements/news/promoter data,
 complete BSE/NSE coverage, validated portfolio backtest and calibrated
 models, security/dependency and end-to-end validation.
