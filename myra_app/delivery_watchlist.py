@@ -114,15 +114,23 @@ def dashboard(db=DB,expected=None):
         memberships=store.members(cache)
         lists=store.groups(cache)
         medians=sector_medians(val,cache)
+        from myra_app import release1_engine as r1
+        ctx=r1.context(tech,val,cache,db)
+        ctx=(expected,ctx[1],ctx[2])
         for ticker in symbols:
             bars,source=intel.bars_for(ticker,db,65,(tech,cache))
             technical=intel.metrics(bars)
             f=intel.fundamentals_for(ticker,db,(val,cache))
             price_date=bars[-1][0] if bars else None
             assessment=assess(technical,f,price_date,expected,now,medians.get(f.get("sector")))
+            extra=r1.evaluate(ticker,bars,f,tech,val,cache,ctx,db)
+            assessment["swing_status"]=extra["swing_analysis"]["status"]
+            assessment["swing_checks"]=extra["swing_analysis"]["checks"]
+            assessment["long_status"]=r1.quality_status(assessment["long_status"],extra)
+            assessment["quality_checks"]+=extra["financial_analysis"]["checks"]
             news=cache.execute("SELECT retrieved,headlines,error,checked FROM watch_news WHERE ticker=?",(ticker,)).fetchone()
             attempt=cache.execute("SELECT checked,error FROM attempts WHERE ticker=?",(ticker,)).fetchone()
-            rows.append({"ticker":ticker,"group_ids":memberships.get(ticker,[]),"symbol":ticker[:-3],"price_date":price_date,
+            rows.append({**extra,"ticker":ticker,"group_ids":memberships.get(ticker,[]),"symbol":ticker[:-3],"price_date":price_date,
                 "price_source":source,"last_close":core.positive(bars[-1][4]) if bars else None,"technical":technical,
                 "fundamentals":{k:core.finite(f.get(k)) for k in ("roe","sales_growth","profit_growth","pe","debt_to_equity")},
                 "sector":f.get("sector"),"fundamentals_date":f.get("last_updated"),

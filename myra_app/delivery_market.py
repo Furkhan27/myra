@@ -252,6 +252,8 @@ def refresh_once(limit=80, stop=None, db=DB):
                 result = refresh_batch(conn,limit,stop)
                 result["official_reports"] = reports
                 result["watchlist_news_updated"] = news_updated
+                from myra_app.release1_data import refresh_extra
+                refresh_extra(conn,stop,db)
                 result.update(state="partial" if errors or reports["errors"] or result["failures"] else "checked",
                               catalog_errors=errors,finished=now().isoformat())
             except Exception as exc:

@@ -10,17 +10,23 @@ router = APIRouter(prefix="/api/delivery", tags=["delivery-research"])
 
 @router.get("/status")
 def status():
-    return {**research.status(), "expanded_market": market.coverage()}
+    from contextlib import closing
+    from myra_app.release1_data import coverage
+    with closing(market.connect()) as conn:
+        extra=coverage(conn)
+    return {**research.status(), "expanded_market": market.coverage(),"release1":extra}
 
 
 @router.get("/swing")
 def swing():
-    return intelligence.swing()
+    from myra_app.release1_engine import swing_screen
+    return swing_screen()
 
 
 @router.get("/quality")
 def quality():
-    return intelligence.quality()
+    from myra_app.release1_engine import quality_screen
+    return quality_screen()
 
 
 @router.get("/replay")
@@ -57,7 +63,16 @@ def conditioned(ticker: str = Query(min_length=4,max_length=45,pattern=r"^[A-Za-
 
 @router.get("/brief")
 def brief(ticker: str = Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$")):
-    return intelligence.brief(ticker.upper())
+    from contextlib import closing
+    from myra_app import release1_engine as r1,release1_data as data
+    ticker=ticker.upper()
+    result=intelligence.brief(ticker)
+    with closing(research.ro("myra_technical.db")) as tech,closing(research.ro("myra_valuation.db")) as val,closing(market.connect()) as cache:
+        bars,_=intelligence.bars_for(ticker,limit=65,connections=(tech,cache))
+        f=intelligence.fundamentals_for(ticker,connections=(val,cache))
+        result.update(r1.evaluate(ticker,bars,f,tech,val,cache,r1.context(tech,val,cache)))
+        result["disclosures"]=data.disclosures(cache,ticker)
+    return result
 
 
 @router.post("/local-ai")
@@ -184,3 +199,12 @@ def watchlist_transfer(payload: dict):
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
     return {"status":"ok"}
+
+
+@router.get("/securities/search")
+def security_search(q: str = Query(min_length=2,max_length=80)):
+    from contextlib import closing
+    pattern="%"+q.strip().upper().replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
+    with closing(market.connect()) as conn:
+        return {"results":[dict(r) for r in conn.execute(
+          "SELECT ticker,name,isin,exchange FROM securities WHERE active=1 AND (UPPER(name) LIKE ? ESCAPE '\\' OR UPPER(ticker) LIKE ? ESCAPE '\\') ORDER BY exchange,name LIMIT 30",(pattern,pattern))]}
