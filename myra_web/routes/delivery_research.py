@@ -2,23 +2,25 @@
 from fastapi import APIRouter, HTTPException, Query
 
 from myra_app import delivery_research as research
+from myra_app import delivery_market as market
+from myra_app import delivery_intelligence as intelligence
 
 router = APIRouter(prefix="/api/delivery", tags=["delivery-research"])
 
 
 @router.get("/status")
 def status():
-    return research.status()
+    return {**research.status(), "expanded_market": market.coverage()}
 
 
 @router.get("/swing")
 def swing():
-    return research.swing_screen()
+    return intelligence.swing()
 
 
 @router.get("/quality")
 def quality():
-    return research.quality_screen()
+    return intelligence.quality()
 
 
 @router.get("/replay")
@@ -37,3 +39,36 @@ def size(entry: float, stop: float, capital: float, risk_pct: float, fee_pct: fl
         return research.size_position(entry, stop, capital, risk_pct, fee_pct)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/market")
+def market_status():
+    return market.coverage()
+
+
+@router.get("/conditioned")
+def conditioned(ticker: str = Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),
+                horizon: int = 5, stop_pct: float = 3, target_pct: float = 6, fee_pct: float = 0.2):
+    try:
+        return intelligence.conditioned_replay(ticker.upper(),horizon,stop_pct,target_pct,fee_pct)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.get("/brief")
+def brief(ticker: str = Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$")):
+    return intelligence.brief(ticker.upper())
+
+
+@router.post("/local-ai")
+def local_ai(payload: dict):
+    import re
+    ticker=str(payload.get("ticker","")).upper()
+    if not re.fullmatch(r"[A-Z0-9&_-]{1,40}\.(NS|BO)",ticker):
+        raise HTTPException(status_code=422,detail="Use an NSE .NS or BSE .BO ticker")
+    try:
+        return intelligence.local_ai(ticker,str(payload.get("model","")))
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503,detail="Local Ollama request failed. Check that Ollama and the selected model are installed.") from exc

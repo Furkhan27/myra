@@ -97,9 +97,18 @@ async def _lifespan(_app: FastAPI):
             name="myra-scheduler-boot",
             daemon=True,
         ).start()
+    delivery_stop = threading.Event()
+    delivery_thread = None
+    if os.getenv("MYRA_DELIVERY_AUTO_SYNC") == "1" and not embed:
+        from myra_app.delivery_market import worker
+        delivery_thread = threading.Thread(target=worker,args=(delivery_stop,),name="delivery-sync",daemon=True)
+        delivery_thread.start()
     try:
         yield
     finally:
+        delivery_stop.set()
+        if delivery_thread is not None:
+            delivery_thread.join(timeout=3)
         if embed:
             stopper = threading.Thread(
                 target=_stop_embedded_scheduler, name="myra-scheduler-stop", daemon=True
