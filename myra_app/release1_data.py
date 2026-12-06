@@ -176,17 +176,34 @@ def refresh_extra(conn,stop=None,db=DB):
     refresh_benchmark(conn)
     symbols=tickers(conn,True)
     refresh_filings(conn,symbols,stop)
-    # Statements refresh at most four monitored names per cycle. No forced full-market crawl.
-    for t in [t for t in symbols if due(conn,"statements:"+t,24*7)][:4]:
+    # New schema key forces a one-time recheck of previously misparsed statement caches.
+    # Prioritize watched names and reserve two requests for the broader quality universe.
+    from myra_app import delivery_intelligence as intel
+    from myra_app.delivery_watchlist import sector_medians
+    from myra_app.watchlist_rules import assess
+    watched=[t for t in symbols if due(conn,"statements_v2:"+t,24*7)]
+    extra=[]
+    with closing(core.ro("myra_valuation.db",db)) as val:
+        val.row_factory=sqlite3.Row
+        peers=sector_medians(val,conn)
+        for item in intel.listed(db):
+            t=item["ticker"]
+            if t in symbols or not due(conn,"statements_v2:"+t,24*7):
+                continue
+            f=intel.fundamentals_for(t,db,(val,conn))
+            if assess(None,f,None,None,market.now(),peers.get(f.get("sector")))["long_status"]=="Review long-term quality":
+                extra.append(t)
+    queue=watched[:4]+extra[:2]
+    for t in queue:
         if stop is not None and stop.is_set():
             break
         try:
             result=refresh(t,db)
             if not any(result.get("statements",{}).values()):
                 raise ValueError("No annual statement rows returned")
-            attempt(conn,"statements:"+t)
+            attempt(conn,"statements_v2:"+t)
         except Exception as exc:
-            attempt(conn,"statements:"+t,str(exc)[:240])
+            attempt(conn,"statements_v2:"+t,str(exc)[:240])
         if stop is not None and stop.wait(1):
             break
 

@@ -32,21 +32,26 @@ def statement_rows(frame, kind):
     result=[]
     if frame is None or frame.empty:
         return result
+    # yfinance getters default to raw CamelCase row names. Accept both raw and pretty names.
+    labels={re.sub(r"[^a-z0-9]","",str(x).lower()):x for x in frame.index}
     for col in sorted(frame.columns,reverse=True)[:5]:
         period=str(col)[:10]
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",period):
             continue
         item={"period_end":period}
         for name in STATEMENT_FIELDS[kind]:
-            value=finite(frame.loc[name,col]) if name in frame.index else None
+            label=labels.get(re.sub(r"[^a-z0-9]","",name.lower()))
+            value=finite(frame.loc[label,col]) if label is not None else None
             item[name]=value
-        result.append(item)
+        if any(v is not None for k,v in item.items() if k!="period_end"):
+            result.append(item)
     return sorted(result,key=lambda r:r["period_end"],reverse=True)
 
 
 def safe_news(items):
     result=[]
     seen=set()
+    seen_titles=set()
     for item in items[:30]:
         if not isinstance(item,dict):
             continue
@@ -70,9 +75,11 @@ def safe_news(items):
                 published=datetime.fromtimestamp(published,timezone.utc).isoformat()
             except (ValueError,OverflowError,OSError):
                 published=None
-        if url in seen or len(result)>=15:
+        normalized=" ".join(re.findall(r"\w+",title.casefold()))
+        if url in seen or normalized in seen_titles or len(result)>=15:
             continue
         seen.add(url)
+        seen_titles.add(normalized)
         result.append({"title":title,"publisher":str(provider or "Unknown"),
                        "published":str(published) if published else None,"url":url})
     return result
@@ -82,10 +89,10 @@ def refresh(ticker,db=DB):
     import yfinance as yf
     if not TICKER.fullmatch(ticker):
         raise ValueError("Use a public NSE .NS or BSE .BO ticker")
-    obj=yf.Ticker(ticker)
+    obj=yf.Ticker(market.provider_ticker(ticker))
     errors={}
     output={"ticker":ticker,"provider":"Yahoo Finance (unverified secondary source)",
-            "currency":None,"statements":{},"quarterly_statements":{},"news":[],"errors":errors,"events":{}}
+            "schema_version":2,"currency":None,"statements":{},"quarterly_statements":{},"news":[],"errors":errors,"events":{}}
     try:
         info=obj.info
         output["currency"]=info.get("financialCurrency")

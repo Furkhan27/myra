@@ -180,6 +180,12 @@ def replace_prices(conn, ticker, bars):
         conn.executemany("INSERT INTO prices VALUES (?,?,?,?,?,?,?)", [(ticker,*r) for r in bars])
 
 
+def provider_ticker(ticker):
+    # Keep canonical exchange identifiers in storage; only translate at provider boundary.
+    # Yahoo's public quote for BSE scrip 540693 (Shish Industries) uses SHISHIND.BO.
+    return {"540693.BO":"SHISHIND.BO"}.get(ticker,ticker)
+
+
 def refresh_batch(conn, limit=80, stop=None):
     import yfinance as yf
     candidates = eligible(conn)
@@ -207,7 +213,7 @@ def refresh_batch(conn, limit=80, stop=None):
         error = None
         counts["attempted"] += 1
         try:
-            obj = yf.Ticker(ticker)
+            obj = yf.Ticker(provider_ticker(ticker))
             bars = extract_bars(obj.history(period="1y", interval="1d", auto_adjust=False,
                                            actions=False, timeout=20))
             replace_prices(conn,ticker,bars)

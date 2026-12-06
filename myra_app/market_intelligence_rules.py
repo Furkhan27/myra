@@ -99,6 +99,9 @@ def annual_series(rows, key):
 
 def cagr(rows,key):
     series=annual_series(rows,key)
+    # Older provider placeholders need not invalidate a complete recent sequence.
+    while series and series[0][1] is None:
+        series=series[1:]
     if len(series)<3:
         return None
     if any(not 300<=(b[0]-a[0]).days<=430 for a,b in zip(series,series[1:])):

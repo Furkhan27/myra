@@ -160,7 +160,7 @@ def refresh_news(conn,stop=None,limit=20):
             break
         now=market.now().isoformat()
         try:
-            items=safe_news(yf.Ticker(ticker).news or [])
+            items=safe_news(yf.Ticker(market.provider_ticker(ticker)).news or [])
             with conn:
                 conn.execute("""INSERT INTO watch_news VALUES (?,?,?,?,NULL)
                  ON CONFLICT(ticker) DO UPDATE SET checked=excluded.checked,retrieved=excluded.retrieved,
