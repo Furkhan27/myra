@@ -130,3 +130,52 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
             "max_drawdown_pct":round(dd,3),"benchmark_return_pct":round((idx[days[-1]]/idx[days[cut+1]]-1)*100,3),
             "stats":q.stats(trades),"skipped_missing_entry":skipped,"curve":curve,"recent_trades":trades[-30:],
             "warning":"Current NIFTY 500 membership, not historical membership. Fixed risk on initial cash, no leverage, no same-day cash reuse, estimated symmetric costs; index is price-only close-to-close. This historical holdout is not prospective validation."}
+
+
+# Predeclared alternatives, not a search over arbitrary user-selected thresholds.
+WALK_GRID=((5,3,6),(5,4,8),(10,3,6),(10,4,8))
+
+
+def walk_forward(ticker,fee=.2,slippage=.1,db=DB):
+    q.validate(5,3,6,fee,slippage)
+    with closing(core.ro("myra_technical.db",db)) as tech,closing(market.connect(db)) as cache:
+        idx=data.benchmark(cache)
+        rows,source=history(ticker,tech,cache,db)
+    if not rows:
+        raise ValueError("No stored prices.")
+    idx={d:v for d,v in idx.items() if rows[0][0]<=d<=rows[-1][0]}
+    days=sorted(d for d,v in idx.items() if core.positive(v))
+    if len(days)<378:
+        raise ValueError("Walk-forward needs at least 378 aligned benchmark sessions.")
+    return walk_windows(rows,idx,days,source,fee,slippage)
+
+
+def walk_windows(rows,idx,days,source,fee,slippage):
+    """Rolling 252-session selection, nonoverlapping 63-session forward tests."""
+    folds=[]; combined=[]
+    for start in range(252,len(days)-62,63):
+        train_start=start-252
+        choices=[]
+        for horizon,stop,target in WALK_GRID:
+            trades,missing=sample(rows,idx,days,train_start,start,horizon,stop,target,fee,slippage)
+            s=q.stats(trades)
+            if s["trades"]>=10 and missing==0:
+                choices.append((s["mean_net_pct"],horizon,stop,target,s))
+        base={"train_from":days[train_start],"train_to":days[start-1],
+              "test_from":days[start],"test_to":days[start+62]}
+        if not choices:
+            folds.append({**base,"status":"Insufficient training trades"})
+            continue
+        # Prefer the earlier declared configuration on tied scores.
+        best=max(choices,key=lambda v:v[0])
+        _,horizon,stop,target,training=best
+        if best[0]<=0:
+            folds.append({**base,"status":"No positive training mean","training":training})
+            continue
+        out,missing=sample(rows,idx,days,start,start+63,horizon,stop,target,fee,slippage)
+        combined.extend(out)
+        folds.append({**base,"status":"Tested","horizon":horizon,"stop":stop,"target":target,
+                      "training":training,"forward":q.stats(out),"missing_windows":missing})
+    return {"version":q.VERSION,"source":source,"folds":folds,"aggregate":q.stats(combined),
+            "bootstrap":q.bootstrap(combined),
+            "note":"Fixed four-configuration grid, rolling 252-session selection, 63-session forward windows, minimum ten training trades and positive training mean. Positions do not cross fold boundaries. Tests are historical, not prospective; missing windows and survivorship may bias estimates."}

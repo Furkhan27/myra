@@ -139,7 +139,26 @@ def dashboard(db=DB):
         init(c)
         rows=[dict(r) for r in c.execute("SELECT * FROM paper_orders ORDER BY created DESC")]
     cash,reserved=balance(rows)
+    from myra_app.delivery_watchlist import expected_session
+    expected=expected_session()
+    marks=[]
+    for r in rows:
+        if r["status"]!="open":
+            continue
+        candles,source=intel.bars_for(r["ticker"],db,1260)
+        last=candles[-1] if candles else None
+        anchor=next((x for x in candles if x[0]==r["entry_date"]),None)
+        a=q.candle(anchor)
+        price=q.candle(last)
+        valid=bool(expected and last and last[0]==expected and source==r["source"] and a and price and
+                   abs(a[0]-r["entry_raw"])<=max(.0001,abs(r["entry_raw"])*1e-6) and not r["note"])
+        value=r["qty"]*q.sale(price[3],r["slippage"],r["fee"]) if valid else None
+        r.update(mark_date=last[0] if last else None,mark_value=round(value,2) if value is not None else None,
+                 unrealized_pnl=round(value-r["cost"],2) if value is not None else None)
+        marks.append(value)
+    complete=all(v is not None for v in marks)
+    equity=cash+sum(marks) if complete else None
     closed=[r for r in rows if r["status"]=="closed"]
     return {"capital":CAPITAL,"cash":round(cash,2),"reserved":round(reserved,2),"available":round(cash-reserved,2),
             "realized_pnl":round(sum(r["proceeds"]-r["cost"] for r in closed),2),
-            "orders":rows,"note":"Virtual ledger, ₹100,000 starting cash. Entries only after creation date, using next completed daily open plus slippage; no real orders. Stops are simulated, not guaranteed. Missing candles or source changes pause processing."}
+            "equity":round(equity,2) if equity is not None else None,"unrealized_pnl":round(sum(r["unrealized_pnl"] for r in rows if r["status"]=="open"),2) if complete else None,"marked_positions":sum(v is not None for v in marks),"open_positions":len(marks),"orders":rows,"note":"Virtual ledger, ₹100,000 starting cash. Entries only after creation date, using next completed daily open plus slippage; no real orders. Stops are simulated, not guaranteed. Missing candles or source changes pause processing."}

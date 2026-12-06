@@ -298,3 +298,12 @@ def cloud_generate(payload: dict):
         return generate(ticker)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.get("/quant/walk-forward")
+def quant_walk_forward(ticker: str=Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),fee_pct: float=.2,slippage_pct: float=.1):
+    from myra_app.quant_engine import walk_forward
+    try:
+        return walk_forward(ticker.upper(),fee_pct,slippage_pct)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
