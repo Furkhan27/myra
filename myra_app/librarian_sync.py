@@ -254,7 +254,7 @@ class LibrarianSyncMixin:
                 records = [(idx, s.upper()) for s in symbols]
                 if records:
                     self._meta_conn.executemany(
-                        "INSERT OR IGNORE INTO index_constituents VALUES (?, ?)",
+                        "INSERT OR IGNORE INTO index_constituents (index_name, symbol) VALUES (?, ?)",
                         records,
                     )
                 self._meta_conn.commit()

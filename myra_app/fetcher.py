@@ -424,6 +424,13 @@ class DataFetcher:
         try:
             with open(self.registry_path, "r") as f:
                 self.registry = json.load(f)
+        except FileNotFoundError:
+            logger.warning(
+                "Optional source registry missing: %s. Registry-dependent feeds "
+                "are unavailable; configured index sources remain usable.",
+                self.registry_path,
+            )
+            self.registry = {}
         except Exception as e:
             logger.error(f"Unexpected error: {e}", exc_info=True)
             self.registry = {}

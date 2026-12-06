@@ -895,6 +895,9 @@ class SchemaRegistry:
         if table_name not in cls.TABLES:
             return False
 
+        expected_columns = cls.TABLES[table_name]["columns"]
+        # Registry keys may be aliases for physical tables in different DBs.
+        table_name = cls.TABLES[table_name].get("table", table_name)
         try:
             cursor = conn.cursor()
             cursor.execute(f"PRAGMA table_info({table_name})")
@@ -904,7 +907,6 @@ class SchemaRegistry:
                 logger.warning(f"[SCHEMA_REGISTRY] Table {table_name} does not exist.")
                 return False
 
-            expected_columns = cls.TABLES[table_name]["columns"]
 
             # Auto-fix minor mismatches (add missing columns)
             missing = [
