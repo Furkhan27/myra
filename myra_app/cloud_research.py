@@ -21,7 +21,11 @@ def configuration():
 
 def status():
     p,m,k=configuration()
-    return {"provider":p,"model":m,"configured":bool(p in PROVIDERS and m and k),
+    with closing(market.connect(DB)) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS cloud_ai_usage(day TEXT PRIMARY KEY,requests INTEGER NOT NULL)")
+        row=c.execute("SELECT requests FROM cloud_ai_usage WHERE day=?",(market.now().date().isoformat(),)).fetchone()
+    used=row[0] if row else 0
+    return {"provider":p,"model":m,"configured":bool(p in PROVIDERS and m and k),"remaining":max(0,DAILY_LIMIT-used),
             "daily_request_limit":DAILY_LIMIT,"note":"Explicit opt-in only; public company data goes to the selected external provider. Provider billing and privacy terms apply."}
 
 def reserve(c,amount=1):
@@ -37,7 +41,7 @@ def reserve(c,amount=1):
                   ON CONFLICT(day) DO UPDATE SET requests=requests+excluded.requests""",(day,amount))
 
 def packets(ticker,db=DB):
-    """Specialist deterministic evidence packets; one LLM synthesis, not autonomous agents."""
+    """Specialist deterministic evidence packets for quick or deep research."""
     from myra_app.quant_engine import replay
     brief=intel.brief(ticker,db)
     with closing(core.ro("myra_technical.db",db)) as tech,closing(core.ro("myra_valuation.db",db)) as val,closing(market.connect(db)) as cache:

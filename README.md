@@ -1,6 +1,6 @@
-# StockLens — Personal Investment Research
+# Vantage — Research beyond numbers
 
-StockLens is this fork's focused daily investment workspace, built on the original MYRA project. Use `Start_StockLens.bat` and `Test_StockLens.bat` on Windows. See [named watchlists and the new branding](docs/STOCKLENS_WATCHLISTS.md) and [daily workspace guide](docs/DAILY_WORKSPACE.md). The original upstream documentation and attribution follow below; legacy internal names remain for compatibility.
+Personal Indian equity research, watchlists, quantitative validation and virtual trading. Run `Start_Vantage.bat` and `Test_Vantage.bat`. See [Release 2 guide](docs/VANTAGE_RELEASE_2.md). Built on MYRA; earlier StockLens and MYRA launcher aliases and database paths remain compatible. Upstream attribution follows.
 
 ---
 

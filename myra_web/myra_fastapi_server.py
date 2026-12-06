@@ -122,7 +122,7 @@ async def _lifespan(_app: FastAPI):
 # Endpoint behaviour, polling interval and change detection are untouched.
 install_access_log_filter()
 
-app = FastAPI(title="StockLens Local Research API", lifespan=_lifespan)
+app = FastAPI(title="Vantage Local Research API", lifespan=_lifespan)
 
 @app.middleware("http")
 async def delivery_local_guard(request, call_next):
@@ -130,7 +130,7 @@ async def delivery_local_guard(request, call_next):
     if token:
         from myra_web.delivery_guard import permitted, private_network_blocked
         if not permitted(request.headers, token):
-            return JSONResponse(status_code=403, content={"detail":"Use the local StockLens launcher."})
+            return JSONResponse(status_code=403, content={"detail":"Use the local Vantage launcher."})
         if private_network_blocked(request.url.path):
             return JSONResponse(status_code=403, content={"detail":"Private portfolio network refresh disabled in delivery mode."})
     return await call_next(request)

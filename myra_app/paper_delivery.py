@@ -17,6 +17,12 @@ def init(c):
       entry_date TEXT,entry REAL,entry_raw REAL,source TEXT,stop REAL,target REAL,
       cost REAL,exit_date TEXT,exit REAL,proceeds REAL,reason TEXT,note TEXT
     )""")
+    # Concurrent startup-safe additive migration.
+    with write(c):
+        cols={r[1] for r in c.execute("PRAGMA table_info(paper_orders)")}
+        for col in ("exit_requested","processed_date"):
+            if col not in cols:
+                c.execute("ALTER TABLE paper_orders ADD COLUMN "+col+" TEXT")
 
 def balance(rows):
     cash=CAPITAL+sum((p["proceeds"] or 0)-(p["cost"] or 0) for p in rows if p["status"]=="closed")
@@ -73,6 +79,22 @@ def cancel(ident,db=DB):
             if c.execute("UPDATE paper_orders SET status='cancelled',reason='user_cancelled' WHERE id=? AND status='pending'",(ident,)).rowcount!=1:
                 raise ValueError("Only pending paper entries can be cancelled.")
 
+def request_exit(ident,db=DB):
+    """Close only at a future open; never retroactively select a favorable price."""
+    with closing(market.connect(db)) as c:
+        init(c)
+        with write(c):
+            if c.execute("UPDATE paper_orders SET exit_requested=? WHERE id=? AND status='open' AND exit_requested IS NULL",
+                         (market.now().date().isoformat(),ident)).rowcount!=1:
+                raise ValueError("Only an open paper position without a queued exit can be closed.")
+
+
+def active_tickers(c):
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_orders'").fetchone():
+        return []
+    return [r[0] for r in c.execute("SELECT DISTINCT ticker FROM paper_orders WHERE status IN ('pending','open')")]
+
+
 def advance(p,lookup,source,days):
     """Pure lifecycle update. Completed market sessions only; no skipped gaps."""
     p=dict(p)
@@ -106,7 +128,12 @@ def advance(p,lookup,source,days):
         if not bar:
             p["note"]="Missing candle on "+d+"; simulation paused."
             return p
-        outcome=q.exit_bar(bar,p["stop"],p["target"],i+1>=p["horizon"])
+        p["processed_date"]=d
+        # Any already-triggered gap stop/target takes priority. A user exit is otherwise at open.
+        if p.get("exit_requested") and d>p["exit_requested"] and p["stop"]<bar[0]<p["target"]:
+            outcome=("manual_exit",bar[0])
+        else:
+            outcome=q.exit_bar(bar,p["stop"],p["target"],i+1>=p["horizon"])
         if outcome:
             reason,raw=outcome
             p.update(status="closed",exit_date=d,exit=raw*(1-p["slippage"]/100),
@@ -130,9 +157,9 @@ def refresh(db=DB):
                 if not days or p["after_date"]<days[0] and p["status"]=="pending":
                     continue
                 updated=advance(p,{r[0]:r for r in rows},source,days)
-                cols=("status","qty","entry_date","entry","entry_raw","source","stop","target","cost","exit_date","exit","proceeds","reason","note")
+                cols=("status","qty","entry_date","entry","entry_raw","source","stop","target","cost","exit_date","exit","proceeds","reason","note","processed_date")
                 c.execute("UPDATE paper_orders SET "+",".join(k+"=?" for k in cols)+" WHERE id=?",
-                          (*[updated[k] for k in cols],p["id"]))
+                          (*[updated.get(k) for k in cols],p["id"]))
 
 def dashboard(db=DB):
     with closing(market.connect(db)) as c:
@@ -151,7 +178,7 @@ def dashboard(db=DB):
         a=q.candle(anchor)
         price=q.candle(last)
         valid=bool(expected and last and last[0]==expected and source==r["source"] and a and price and
-                   abs(a[0]-r["entry_raw"])<=max(.0001,abs(r["entry_raw"])*1e-6) and not r["note"])
+                   abs(a[0]-r["entry_raw"])<=max(.0001,abs(r["entry_raw"])*1e-6) and not r["note"] and r.get("processed_date")==expected)
         value=r["qty"]*q.sale(price[3],r["slippage"],r["fee"]) if valid else None
         r.update(mark_date=last[0] if last else None,mark_value=round(value,2) if value is not None else None,
                  unrealized_pnl=round(value-r["cost"],2) if value is not None else None)

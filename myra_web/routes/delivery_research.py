@@ -288,7 +288,7 @@ def cloud_generate(payload: dict):
     from myra_app.cloud_research import generate
     import os
     if not os.getenv("MYRA_LOCAL_TOKEN"):
-        raise HTTPException(status_code=403,detail="Use the protected StockLens launcher for cloud research.")
+        raise HTTPException(status_code=403,detail="Use the protected Vantage launcher for cloud research.")
     ticker=str(payload.get("ticker","")).upper()
     if not re.fullmatch(r"[A-Z0-9&_-]{1,40}\.(NS|BO)",ticker):
         raise HTTPException(status_code=422,detail="Use one public NSE or BSE ticker.")
@@ -307,3 +307,13 @@ def quant_walk_forward(ticker: str=Query(min_length=4,max_length=45,pattern=r"^[
         return walk_forward(ticker.upper(),fee_pct,slippage_pct)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.post("/paper/{ident}/exit")
+def paper_exit(ident: str):
+    from myra_app.paper_delivery import request_exit
+    try:
+        request_exit(ident)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+    return {"status":"queued"}

@@ -224,7 +224,8 @@ def refresh_batch(conn, limit=80, stop=None):
     import yfinance as yf
     candidates = eligible(conn)
     from myra_app.delivery_watchlist import tickers, expected_session
-    priority=set(tickers(conn,True))
+    from myra_app.paper_delivery import active_tickers
+    priority=set(tickers(conn,True)) | set(active_tickers(conn))
     expected=expected_session() if priority else None
     known={r["ticker"] for r in candidates}
     candidates.extend({"ticker":t,"exchange":"NSE" if t.endswith(".NS") else "BSE","symbol":t[:-3]}
