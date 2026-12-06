@@ -5,9 +5,7 @@ Extracted from myra_fastapi_server.py (Phase 7 of monolith refactor).
 
 The repetitive per-scanner machinery (state dict, lock, JSON cache, status and
 scan endpoints with progress tracking) is implemented ONCE in
-``register_scanner`` and driven by per-scanner config. Launchpad and
-Multibagger do not fit the standard pattern (in-memory predictions/global
-result, no cache file) and are registered explicitly.
+``register_scanner`` and driven by per-scanner config. Launchpad retains a separate in-memory prediction workflow.
 """
 
 import copy
@@ -1830,13 +1828,6 @@ async def launchpad_scan(payload: dict = Body(default={})):
 # Multibagger Pro (custom: global result, no lock/cache)
 # ---------------------------------------------------------------------------
 
-_multibagger_result = {
-    "scan_status": "idle",
-    "candidates": [],
-    "message": "Use POST /api/multibagger/scan to run",
-}
-
-
 def _multibagger_universe(val_conn, min_mcap, max_mcap):
     rows = val_conn.execute(
         """
@@ -1855,123 +1846,78 @@ def _multibagger_universe(val_conn, min_mcap, max_mcap):
     return [r[0] for r in rows]
 
 
-@router.post("/multibagger/scan")
-async def multibagger_scan(payload: dict = Body(default={})):
-    """Run Multibagger Pro scan and store results for status polling."""
-    global _multibagger_result
-    _multibagger_result = {
-        "scan_status": "scanning",
+def _multibagger_parse(payload):
+    """Match the accumulation-base UI contract, not the legacy ML strategy."""
+    import math
+
+    # Today's fundamentals cannot support historical as-of claims.
+    if payload.get("scan_date"):
+        raise HTTPException(
+            status_code=400,
+            detail="Historical scans require point-in-time fundamentals; use the current scan.",
+        )
+    try:
+        base_days = int(payload.get("base_days", payload.get("lookback", 42)))
+        if not 15 <= base_days <= 120:
+            raise ValueError("base_days must be between 15 and 120")
+
+        def positive(name, default=None):
+            raw = payload.get(name, default)
+            if raw is None:
+                return None
+            value = float(raw)
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"Invalid {name}")
+            return value
+
+        kwargs = {
+            "base_days": base_days,
+            "min_dar": positive("min_dar", 0.2),
+            "target_dar": positive("target_dar"),
+            "tightness_full_score_pct": positive("tightness_full_score_pct"),
+            "tightness_zero_score_pct": positive("tightness_zero_score_pct"),
+            "min_mcap": positive("min_mcap", 200),
+            "max_mcap": positive("max_mcap", 50000),
+        }
+        for key in ("min_dar", "min_mcap", "max_mcap"):
+            if kwargs[key] is None:
+                raise ValueError(f"{key} is required")
+        if kwargs["min_mcap"] > kwargs["max_mcap"]:
+            raise ValueError("Invalid market-cap range")
+        for key in ("target_dar", "tightness_zero_score_pct"):
+            if kwargs[key] == 0:
+                raise ValueError(f"{key} must be positive")
+        full = kwargs["tightness_full_score_pct"]
+        zero = kwargs["tightness_zero_score_pct"]
+        if full is not None and zero is not None and full >= zero:
+            raise ValueError("Full-score tightness must be below zero-score tightness")
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return kwargs, None
+
+
+def _multibagger_build(kwargs, scan_date):
+    from myra_app.strategies.accumulation_base_scanner import AccumulationBaseScanner
+
+    return AccumulationBaseScanner(**kwargs)
+
+
+register_scanner(
+    "multibagger",
+    state_template={
+        "scan_status": "idle",
+        "last_scan": None,
+        "progress": 0,
+        "message": "Use POST /api/multibagger/scan to run",
         "candidates": [],
-        "message": "Running...",
-    }
-
-    def _run():
-        global _multibagger_result
-        try:
-            from myra_app.strategies.multibagger_early_detection import (
-                Strategy as MultibaggerScanner,
-            )
-            from myra_app.librarian_core import LibrarianCore
-            import math as _math, pandas as pd, sqlite3, os
-            from myra_app.constants import DB_DIR
-
-            lookback = int(payload.get("lookback", 42))
-            min_mcap = int(payload.get("min_mcap", 200))
-            max_mcap = int(payload.get("max_mcap", 50000))
-            int(payload.get("prior_window", 120))
-            int(payload.get("recent_window", 30))
-            int(payload.get("lookback_days", 150))
-
-            scanner = MultibaggerScanner()
-
-            val_path = os.path.join(DB_DIR, "myra_valuation.db")
-            tech_path = os.path.join(DB_DIR, "myra_technical.db")
-
-            val_conn = sqlite3.connect(val_path)
-            symbols = _multibagger_universe(val_conn, min_mcap, max_mcap)
-            val_conn.close()
-
-            if not symbols:
-                _multibagger_result = {
-                    "scan_status": "completed",
-                    "last_scan": datetime.now().isoformat(),
-                    "candidates": [],
-                    "message": "No symbols in the market-cap range",
-                }
-                val_conn.close()
-                return
-
-            candidates = []
-            tech_conn = sqlite3.connect(tech_path)
-            val_conn2 = sqlite3.connect(val_path)
-            funda_cols = [
-                c[0]
-                for c in val_conn2.execute("PRAGMA table_info(fundamentals)").fetchall()
-            ]
-
-            for i, sym in enumerate(symbols):
-                if i % 50 == 0:
-                    _multibagger_result["message"] = f"Scanning {i+1}/{len(symbols)}..."
-
-                df = pd.read_sql(
-                    f"SELECT date, open, high, low, close, volume FROM technical_data WHERE symbol=? AND date >= date('now','-{lookback+30} days') ORDER BY date",
-                    tech_conn,
-                    params=(sym,),
-                )
-                if df.empty or len(df) < 30:
-                    continue
-
-                row = val_conn2.execute(
-                    "SELECT * FROM fundamentals WHERE symbol=? ORDER BY date DESC LIMIT 1",
-                    (sym,),
-                ).fetchone()
-                if row:
-                    funda = dict(zip(funda_cols, row))
-                else:
-                    funda = {}
-
-                try:
-                    result = scanner.run(df, funda)
-                    if result and result.get("signal"):
-                        result["symbol"] = sym
-                        for k, v in list(result.items()):
-                            if isinstance(v, float) and (
-                                _math.isnan(v) or _math.isinf(v)
-                            ):
-                                result[k] = None
-                        candidates.append(result)
-                except Exception:
-                    pass
-
-            tech_conn.close()
-            val_conn2.close()
-
-            _multibagger_result = {
-                "scan_status": "completed",
-                "last_scan": datetime.now().isoformat(),
-                "candidates": candidates,
-                "message": f"Found {len(candidates)} candidates",
-            }
-        except Exception as e:
-            logger.error("Multibagger scan failed: %s", e, exc_info=True)
-            _multibagger_result = {
-                "scan_status": "error",
-                "message": "Scan failed. Check server logs for details.",
-                "candidates": [],
-            }
-
-    def _run_tracked():
-        with scan_activity.scanning("multibagger"):
-            _run()
-
-    threading.Thread(target=_run_tracked, daemon=True).start()
-    return {"status": "started"}
-
-
-@router.get("/multibagger/status")
-async def multibagger_status():
-    """Return last Multibagger scan results."""
-    return _multibagger_result
+        "bear_market": False,
+    },
+    cache_file=None,
+    parse_payload=_multibagger_parse,
+    build_scanner=_multibagger_build,
+    status_extra="bear_market",
+    label="Multibagger Pro",
+)
 
 
 # ---------------------------------------------------------------------------
