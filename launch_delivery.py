@@ -28,7 +28,7 @@ def main():
     if not pnpm or not (ROOT/"myra_web/node_modules").exists():
         raise SystemExit("Install the existing frontend dependencies first.")
     if not all(available(p) for p in (8000,3000)):
-        raise SystemExit("Close both older MYRA terminals before starting.")
+        raise SystemExit("Close both older StockLens terminals before starting.")
     env = os.environ.copy()
     token=secrets.token_urlsafe(32)
     env.update(MYRA_LOCAL_TOKEN=token,MYRA_API_SECRET=token,
@@ -58,7 +58,7 @@ def main():
                     return 0
         except Exception:
             time.sleep(1)
-    print("Startup not confirmed. Inspect both service terminals.")
+    print("StockLens startup not confirmed. Inspect both service terminals.")
     return 1
 
 

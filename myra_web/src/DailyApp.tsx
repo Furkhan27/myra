@@ -54,11 +54,11 @@ function StockTable({rows,remove}:{rows:Data[],remove?:(t:string)=>void}){
       {remove&&<td><button className="icon-button" aria-label={'Remove '+r.symbol} onClick={()=>remove(r.ticker)}><X size={16}/></button></td>}
     </tr>)}</tbody></table></div>;
 }
-function WatchEditor({done,monitoring,worker}:{done:()=>void,monitoring:boolean,worker:boolean}){
+function WatchEditor({done,monitoring,worker,groupId,groupName}:{done:()=>void,monitoring:boolean,worker:boolean,groupId:string,groupName:string}){
   const [open,setOpen]=useState(false),[text,setText]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState('');
   async function save(){
     setBusy(true);setError('');setResult('');
-    try{const d=await post('watchlist',{text});setResult(d.added+' added'+(d.rejected.length?' · Invalid: '+d.rejected.join(', '):''));if(!d.rejected.length)setText('');done();}
+    try{const d=await post('watchlist',{text,group_id:groupId});setResult(d.added+' added'+(d.rejected.length?' · Invalid: '+d.rejected.join(', '):''));if(!d.rejected.length)setText('');done();}
     catch(e){setError(message(e))}finally{setBusy(false)}
   }
   async function toggle(){
@@ -66,10 +66,10 @@ function WatchEditor({done,monitoring,worker}:{done:()=>void,monitoring:boolean,
     try{await post('watchlist/monitor',{enabled:!monitoring});done()}catch(e){setError(message(e))}finally{setBusy(false)}
   }
   return <section className="panel">
-    <div className="section-head"><div><h2>Your daily monitoring</h2><p>{monitoring?(worker?'Enabled · checks run in bounded batches while MYRA is open':'Enabled · offline launcher is not checking providers'):'Off · enable to prioritize your symbols and check public news'}</p></div><button className="secondary" disabled={busy} onClick={toggle}>{monitoring?'Pause monitoring':'Enable monitoring'}</button></div>
+    <div className="section-head"><div><h2>Your daily monitoring</h2><p>{monitoring?(worker?'Enabled · checks run in bounded batches while StockLens is open':'Enabled · offline launcher is not checking providers'):'Off · enable to prioritize your symbols and check public news'}</p></div><button className="secondary" disabled={busy} onClick={toggle}>{monitoring?'Pause monitoring':'Enable monitoring'}</button></div>
     <p className="fine">Monitoring queries public ticker symbols individually through Yahoo Finance. It never sends quantities, account details or your Groww login. News coverage is not guaranteed.</p>
-    <button className="primary" onClick={()=>setOpen(!open)}><Plus size={16}/> {open?'Hide import':'Add stocks'}</button>
-    {open&&<div className="import-form"><label>Paste NSE symbols or BSE codes<textarea value={text} onChange={e=>setText(e.target.value)} placeholder={'RELIANCE, TCS, INFY\nNSE:SBIN, BSE:500325'} rows={4}/></label><p className="fine">Use exchange symbols, not company names. Up to 500 unique tickers. No broker credentials.</p><button className="primary" disabled={busy||!text.trim()} onClick={save}>Import watchlist</button></div>}
+    <button className="primary" onClick={()=>setOpen(!open)}><Plus size={16}/> {open?'Hide import':'Add stocks to '+groupName}</button>
+    {open&&<div className="import-form"><label>Paste NSE symbols or BSE codes<textarea value={text} onChange={e=>setText(e.target.value)} placeholder={'RELIANCE, TCS, INFY\nNSE:SBIN, BSE:500325'} rows={4}/></label><p className="fine">Use exchange symbols, not company names. Up to 500 unique tickers across all lists. No broker credentials.</p><button className="primary" disabled={busy||!text.trim()} onClick={save}>Import into {groupName}</button></div>}
     {result&&<p role="status" className="notice">{result}</p>}<Notice error={error}/>
   </section>
 }
@@ -77,25 +77,58 @@ function WatchPage({today=false}:{today?:boolean}){
   const {data,error,loading,refresh}=useLoad('watchlist',300000);
   const plans=useLoad('plans',300000);
   const [filter,setFilter]=useState('all'),[query,setQuery]=useState(''),[mutationError,setMutationError]=useState('');
-  const rows:Data[]=data?.rows||[];
+  const [selectedGroup,setSelectedGroup]=useState('default');
+  const [groupForm,setGroupForm]=useState<'new'|'rename'|null>(null),[groupName,setGroupName]=useState('');
+  const [transferStock,setTransferStock]=useState(''),[destination,setDestination]=useState('');
+  const [busy,setBusy]=useState(false);
+  const groups:Data[]=data?.groups||[];
+  const active=groups.find(g=>g.id===selectedGroup);
+  const allRows:Data[]=data?.rows||[];
+  const rows= today||selectedGroup==='all'?allRows:allRows.filter(r=>r.group_ids?.includes(selectedGroup));
+  const importGroup= today||selectedGroup==='all'?'default':selectedGroup;
+  const importName=groups.find(g=>g.id===importGroup)?.name||'My watchlist';
+  async function mutate(fn:()=>Promise<any>){
+    setBusy(true);setMutationError('');
+    try{await fn();refresh()}catch(e){setMutationError(message(e))}finally{setBusy(false)}
+  }
+  async function saveGroup(){
+    await mutate(async()=>{
+      const d=groupForm==='rename'?await api('watchlists/'+encodeURIComponent(selectedGroup),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:groupName})}):await post('watchlists',{name:groupName});
+      setSelectedGroup(d.id);setGroupForm(null);setGroupName('');setTransferStock('');setDestination('');
+    });
+  }
+  async function deleteGroup(){
+    if(!active||active.protected||!window.confirm('Delete “'+active.name+'”? Stocks in other lists and cached research are kept.'))return;
+    await mutate(async()=>{await api('watchlists/'+encodeURIComponent(active.id),{method:'DELETE'});setSelectedGroup('default');setTransferStock('');setDestination('');setGroupForm(null)});
+  }
+  async function transfer(move:boolean){
+    await mutate(async()=>{await post('watchlists/transfer',{source:selectedGroup,destination,ticker:transferStock,move});setTransferStock('');setDestination('')});
+  }
   const swing=rows.filter(r=>r.swing_status==='Review swing setup'),quality=rows.filter(r=>r.long_status==='Review long-term quality');
   const stale=rows.filter(r=>!r.fresh_price);
   const visible=rows.filter(r=>r.ticker.includes(query.toUpperCase())&&(filter==='all'||filter==='swing'&&r.swing_status==='Review swing setup'||filter==='quality'&&r.long_status==='Review long-term quality'||filter==='stale'&&!r.fresh_price));
   const news=rows.flatMap(r=>(r.news||[]).map((item:Data)=>({...item,ticker:r.ticker}))).sort((a,b)=>String(b.published||'').localeCompare(String(a.published||''))).slice(0,6);
-  async function remove(t:string){try{await api('watchlist/'+encodeURIComponent(t),{method:'DELETE'});refresh()}catch(e){setMutationError(message(e))}}
+  async function remove(t:string){await mutate(()=>api('watchlist/'+encodeURIComponent(t)+'?group_id='+encodeURIComponent(selectedGroup),{method:'DELETE'}))}
   return <>
-    <Header title={today?'Your market briefing':'My watchlist'} description={today?'A clear look at what deserves your attention today.':'Track the companies you care about, in one place.'} action={<button className="secondary" onClick={()=>{refresh();plans.refresh()}}><RefreshCw size={16}/> Refresh view</button>}/>
+    <Header title={today?'Your market briefing':'My watchlists'} description={today?'A clear look at what deserves your attention today.':'Track the companies you care about, in one place.'} action={<button className="secondary" onClick={()=>{refresh();plans.refresh()}}><RefreshCw size={16}/> Refresh view</button>}/>
+    {!today&&<section className="panel watchlist-panel">
+      <div className="section-head"><div><h2>My lists</h2><p>Organize your stocks into separate collections. Shared stocks are monitored once.</p></div><button className="primary" disabled={busy||loading} onClick={()=>{setGroupForm('new');setGroupName('')}}><Plus size={16}/> New watchlist</button></div>
+      <div className="list-switcher"><button className={selectedGroup==='all'?'list-chip selected':'list-chip'} onClick={()=>{setSelectedGroup('all');setGroupForm(null);setTransferStock('');setDestination('')}}>All stocks <span>{allRows.length}</span></button>{groups.map(g=><button key={g.id} className={selectedGroup===g.id?'list-chip selected':'list-chip'} onClick={()=>{setSelectedGroup(g.id);setGroupForm(null);setTransferStock('');setDestination('')}}>{g.name} <span>{g.count}</span></button>)}</div>
+      {active&&<div className="list-actions"><strong>{active.name}</strong><button className="text-button" disabled={busy} onClick={()=>{setGroupForm('rename');setGroupName(active.name)}}>Rename</button>{!active.protected&&<button className="text-button danger" disabled={busy} onClick={deleteGroup}>Delete list</button>}</div>}
+      {groupForm&&<form className="form-row" onSubmit={e=>{e.preventDefault();void saveGroup()}}><label>{groupForm==='new'?'New watchlist name':'Rename watchlist'}<input autoFocus maxLength={60} value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="e.g. Groww — Long term"/></label><button className="primary" disabled={busy||!groupName.trim()}>{groupForm==='new'?'Create':'Save name'}</button><button type="button" className="secondary" onClick={()=>setGroupForm(null)}>Cancel</button></form>}
+    </section>}
     <div className="date-line"><span className="live-dot"/> Expected completed session: {stamp(data?.expected_session)} <span>·</span> Local research, not live quotes</div>
     <div className="metrics four"><Metric label="Stocks tracked" value={rows.length}/><Metric label="Swing setups to review" value={swing.length} sub="5–10 sessions"/><Metric label="Long-term quality matches" value={quality.length}/><Metric label="Prices needing refresh" value={stale.length}/></div>
     <Notice error={error||mutationError} loading={loading}/>
-    <WatchEditor done={refresh} monitoring={!!data?.monitoring} worker={!!data?.worker_enabled}/>
+    {data&&<WatchEditor key={importGroup} groupId={importGroup} groupName={importName} done={refresh} monitoring={!!data.monitoring} worker={!!data.worker_enabled}/>}
     <section className="panel">
-      <div className="section-head"><div><h2>{today?'Today’s watchlist':'All tracked stocks'}</h2><p>Open any stock to see the evidence, financials and trade-planning tools.</p></div><input className="search" placeholder="Find symbol…" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Find symbol"/></div>
+      <div className="section-head"><div><h2>{today?'Today’s watchlist':active?.name||'All tracked stocks'}</h2><p>Open any stock to see the evidence, financials and trade-planning tools.</p></div><input className="search" placeholder="Find symbol…" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Find symbol"/></div>
       <div className="tabs">{[['all','All stocks'],['swing','Swing setups'],['quality','Long-term'],['stale','Needs refresh']].map(([v,l])=><button key={v} className={filter===v?'selected':''} onClick={()=>setFilter(v)}>{l}</button>)}</div>
-      {visible.length?<StockTable rows={visible} remove={today?undefined:remove}/>:<div className="empty"><List size={28}/><h3>{rows.length?'No stocks match this filter':'Start with your Groww watchlist'}</h3><p>{rows.length?'Try another filter.':'Add your stock symbols above. The briefing will be built from available local market data.'}</p></div>}
+      {visible.length?<StockTable rows={visible} remove={today||selectedGroup==='all'||busy?undefined:remove}/>:<div className="empty"><List size={28}/><h3>{rows.length?'No stocks match this filter':'Start with your Groww watchlist'}</h3><p>{rows.length?'Try another filter.':'Add your stock symbols above. The briefing will be built from available local market data.'}</p></div>}
     </section>
+    {!today&&active&&rows.length>0&&groups.length>1&&<section className="panel"><h2>Copy or move a stock</h2><p className="fine">Copy keeps a stock in both lists. Move removes it from this list only.</p><div className="form-row"><label>Stock<select value={transferStock} onChange={e=>setTransferStock(e.target.value)}><option value="">Choose stock</option>{rows.map(r=><option key={r.ticker} value={r.ticker}>{r.ticker}</option>)}</select></label><label>Destination<select value={destination} onChange={e=>setDestination(e.target.value)}><option value="">Choose watchlist</option>{groups.filter(g=>g.id!==selectedGroup).map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select></label><button className="secondary" disabled={busy||!transferStock||!destination} onClick={()=>transfer(false)}>Copy</button><button className="primary" disabled={busy||!transferStock||!destination} onClick={()=>transfer(true)}>Move</button></div></section>}
     {today&&<section className="panel"><div className="section-head"><div><h2>Trade plans to review</h2><p>Daily closing-price checks for your saved reference levels.</p></div><Link className="inline-link" to="/planner">Manage plans <ChevronRight size={14}/></Link></div><Notice error={plans.error}/>{(plans.data?.plans||[]).length?<div className="table-scroll"><table><thead><tr><th>Stock</th><th>Latest close</th><th>Price date</th><th>Plan status</th></tr></thead><tbody>{plans.data?.plans.map((p:Data)=><tr key={p.id}><td><Link to={stockLink(p.ticker)}>{p.ticker}</Link></td><td>{money(p.close)}</td><td>{stamp(p.price_date)}</td><td>{p.status}</td></tr>)}</tbody></table></div>:<p className="fine">No saved plans yet. Create one in Trade planner after reviewing a stock.</p>}</section>}
-    {today&&<section className="panel"><div className="section-head"><div><h2>Company news</h2><p>Latest cached headlines from your watchlist. Read the original source before acting.</p></div></div>{news.length?news.map((r,i)=><div className="news" key={i}><span className="tag">{r.ticker}</span><a href={r.url} target="_blank" rel="noopener noreferrer">{r.title}<ArrowUpRight size={14}/></a><small>{r.publisher} · {stamp(r.published)}</small></div>):<p className="fine">No headlines retrieved yet. Enable monitoring and keep the normal launcher running.</p>}</section>}
+    {<section className="panel"><div className="section-head"><div><h2>Company news</h2><p>Latest cached headlines from your watchlist. Read the original source before acting.</p></div></div>{news.length?news.map((r,i)=><div className="news" key={i}><span className="tag">{r.ticker}</span><a href={r.url} target="_blank" rel="noopener noreferrer">{r.title}<ArrowUpRight size={14}/></a><small>{r.publisher} · {stamp(r.published)}</small></div>):<p className="fine">No headlines retrieved yet. Enable monitoring and keep the normal launcher running.</p>}</section>}
     <p className="fine">{data?.notes}</p>
   </>;
 }
@@ -126,11 +159,12 @@ function Stock(){
   const location=useLocation(),initial=new URLSearchParams(location.search).get('ticker')||'RELIANCE.NS';
   const [input,setInput]=useState(initial),[selected,setSelected]=useState(initial),[model,setModel]=useState(''),[analysis,setAnalysis]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
   const {data,loading,error:loadError,refresh}=useLoad('brief?ticker='+encodeURIComponent(selected));
+  const [addGroup,setAddGroup]=useState('default');
   const watch=useLoad('watchlist'),row=(watch.data?.rows||[]).find((r:Data)=>r.ticker===selected);
   useEffect(()=>{setInput(initial);setSelected(initial);setAnalysis('');setNotice('')},[initial]);
   async function action(kind:string){
     setBusy(true);setError('');setNotice('');
-    try{if(kind==='add'){const d=await post('watchlist',{text:selected});setNotice(d.added?'Added to watchlist.':'Already tracked.');watch.refresh()}
+    try{if(kind==='add'){const d=await post('watchlist',{text:selected,group_id:addGroup});setNotice(d.added?'Added to watchlist.':'Already tracked.');watch.refresh()}
     else if(kind==='evidence'){await post('company-evidence',{ticker:selected});refresh();setNotice('Provider response retrieved. Check coverage below.')}
     else{const d=await post('local-ai',{ticker:selected,model});setAnalysis(d.analysis)}}
     catch(e){setError(message(e))}finally{setBusy(false)}
@@ -139,7 +173,7 @@ function Stock(){
   return <><Header title="Stock research" description="Understand the company, the price trend and what is still uncertain."/>
     <form className="search-bar" onSubmit={e=>{e.preventDefault();setSelected(ticker(input));setAnalysis('');setNotice('')}}><Search size={20}/><input aria-label="Stock ticker" value={input} onChange={e=>setInput(e.target.value)} placeholder="RELIANCE or 500325.BO"/><button className="primary">Research</button></form>
     <Notice error={error||loadError} loading={loading||busy}/>{notice&&<p className="notice">{notice}</p>}
-    {data&&<><section className="panel"><div className="section-head"><div><div className="eyebrow">{data.price_source||'Local data'} · {stamp(data.price_date)}</div><h2 className="stock-heading">{data.ticker}</h2></div><button className="secondary" disabled={busy} onClick={()=>action('add')}><Plus size={16}/> Add to watchlist</button></div><div className="quote">{money(t.close)} <span className={t.return5>=0?'up':'down'}>{pct(t.return5)} past week</span></div>
+    {data&&<><section className="panel"><div className="section-head"><div><div className="eyebrow">{data.price_source||'Local data'} · {stamp(data.price_date)}</div><h2 className="stock-heading">{data.ticker}</h2></div><div className="stock-add"><select aria-label="Destination watchlist" value={addGroup} onChange={e=>setAddGroup(e.target.value)}>{(watch.data?.groups||[]).map((g:Data)=><option key={g.id} value={g.id}>{g.name}</option>)}</select><button className="secondary" disabled={busy||!watch.data?.groups?.length} onClick={()=>action('add')}><Plus size={16}/> Add to list</button></div></div><div className="quote">{money(t.close)} <span className={t.return5>=0?'up':'down'}>{pct(t.return5)} past week</span></div>
       <PriceChart history={data.history||[]}/>{row&&<div className="status-pair"><Pill value={row.swing_status}/><Pill value={row.long_status}/></div>}</section>
       <div className="split"><section className="panel"><h2>Price and momentum</h2><div className="facts"><div>Past month <b>{pct(t.return20)}</b></div><div>20-day average price <b>{money(t.sma20)}</b></div><div>50-day average price <b>{money(t.sma50)}</b></div><div>Volume compared with normal <b>{num(t.volume_ratio)}×</b></div><div>Typical daily price range <b>{num(t.atr_pct)}%</b></div><div>Typical daily traded value <b>₹{num(t.turnover_cr)} Cr</b></div><div>Recent 20-session high <b>{money(data.observed_levels?.prior_20_session_high)}</b></div><div>Recent 20-session low <b>{money(data.observed_levels?.prior_20_session_low)}</b></div></div>
       <Link className="inline-link" to={'/planner?ticker='+encodeURIComponent(selected)}>Check historical setups & plan risk <ChevronRight size={15}/></Link></section>
@@ -184,11 +218,11 @@ function Portfolio(){
 }
 function DataSettings(){
   const {data,error,loading,refresh}=useLoad('status'),m=data?.expanded_market||{},s=m.sync||{};
-  return <><Header title="Data & settings" description="See exactly which data MYRA has, what is missing, and when providers were checked." action={<button className="secondary" onClick={refresh}><RefreshCw size={16}/> Refresh</button>}/><Notice error={error} loading={loading}/><div className="metrics three"><Metric label="Historical NSE securities" value={num(data?.market_symbols,0)} sub={stamp(data?.market_date)}/><Metric label="Expanded listing catalog" value={num(m.catalog_total,0)}/><Metric label="New-cache latest prices" value={num(m.prices_latest,0)} sub={stamp(m.price_latest)}/></div>
+  return <><Header title="Data & settings" description="See exactly which data StockLens has, what is missing, and when providers were checked." action={<button className="secondary" onClick={refresh}><RefreshCw size={16}/> Refresh</button>}/><Notice error={error} loading={loading}/><div className="metrics three"><Metric label="Historical NSE securities" value={num(data?.market_symbols,0)} sub={stamp(data?.market_date)}/><Metric label="Expanded listing catalog" value={num(m.catalog_total,0)}/><Metric label="New-cache latest prices" value={num(m.prices_latest,0)} sub={stamp(m.price_latest)}/></div>
     <section className="panel"><h2>Coverage and updates</h2><div className="facts"><div>Catalog NSE <b>{num(m.NSE,0)}</b></div><div>Catalog BSE not matched to NSE <b>{num(m.BSE_only,0)}</b></div><div>Original NIFTY fundamental snapshots <b>{num(data?.fundamentals,0)}</b></div><div>New-cache fundamental snapshots <b>{num(m.fundamental_count,0)}</b></div><div>Official NSE delivery report <b>{stamp(m.official_delivery_date)} · {num(m.official_delivery_count,0)} stocks</b></div><div>Last refresh status <b>{s.state||'Not started'}</b></div><div>Last attempt completed <b>{s.finished||'—'}</b></div></div>{(s.error||Object.keys(s.catalog_errors||{}).length>0)&&<p className="notice error">{s.error||JSON.stringify(s.catalog_errors)}</p>}<details><summary>Provider diagnostics</summary><pre>{JSON.stringify(s,null,2)}</pre></details></section>
-    <section className="panel"><h2>Privacy and daily use</h2><p>Run the normal launcher for background data checks. MYRA only works while its backend is running. Offline mode does not contact market providers automatically. The existing EOD2 and new Yahoo price series stay separate.</p><p className="fine">No direct Groww access, no automated orders, no guarantee of complete coverage or profit. The protected local launcher is required; this is not a comprehensive security audit.</p></section></>
+    <section className="panel"><h2>Privacy and daily use</h2><p>Run the normal launcher for background data checks. StockLens only works while its backend is running. Offline mode does not contact market providers automatically. The existing EOD2 and new Yahoo price series stay separate.</p><p className="fine">No direct Groww access, no automated orders, no guarantee of complete coverage or profit. The protected local launcher is required; this is not a comprehensive security audit.</p></section></>
 }
 const nav=[['/home','Today',LayoutDashboard],['/watchlist','Watchlist',List],['/discover','Discover',Search],['/stock','Stock research',ChartNoAxesCombined],['/planner','Trade planner',ShieldCheck],['/portfolio','Portfolio',Wallet],['/data','Data & settings',Settings]] as const;
 export default function DailyApp(){
-  return <div className="daily-shell"><aside className="sidebar"><Link to="/home" className="brand"><span className="brand-mark"><ChartNoAxesCombined size={23}/></span><div>MYRA<small>Investment workspace</small></div></Link><div className="nav-label">WORKSPACE</div><nav>{nav.map(([to,label,Icon])=><NavLink key={to} to={to} className={({isActive})=>isActive?'active':''}><Icon size={18}/><span>{label}</span></NavLink>)}</nav><div className="sidebar-foot"><ShieldCheck size={18}/><div>Private by design<small>Local research · Cash equities</small></div></div></aside><main className="workspace"><div className="topline"><span>INDIAN EQUITIES</span><span>Research workspace</span></div><div className="content"><Routes><Route path="/home" element={<WatchPage today/>}/><Route path="/watchlist" element={<WatchPage/>}/><Route path="/discover" element={<Discover/>}/><Route path="/stock" element={<Stock/>}/><Route path="/planner" element={<Planner/>}/><Route path="/portfolio" element={<Portfolio/>}/><Route path="/data" element={<DataSettings/>}/><Route path="/swing" element={<Navigate to="/discover" replace/>}/><Route path="/quality" element={<Navigate to="/discover" replace/>}/><Route path="/trade-replay" element={<Navigate to="/planner" replace/>}/><Route path="*" element={<Navigate to="/home" replace/>}/></Routes><footer>MYRA · Research support only. Review sources and make your own decisions.</footer></div></main></div>
+  return <div className="daily-shell"><aside className="sidebar"><Link to="/home" className="brand"><img className="brand-logo" src="/stocklens.svg" alt=""/><div>StockLens<small>Investment research</small></div></Link><div className="nav-label">WORKSPACE</div><nav>{nav.map(([to,label,Icon])=><NavLink key={to} to={to} className={({isActive})=>isActive?'active':''}><Icon size={18}/><span>{label}</span></NavLink>)}</nav><div className="sidebar-foot"><ShieldCheck size={18}/><div>Private by design<small>Local research · Cash equities</small></div></div></aside><main className="workspace"><div className="topline"><span>INDIAN EQUITIES</span><span>Research workspace</span></div><div className="content"><Routes><Route path="/home" element={<WatchPage today/>}/><Route path="/watchlist" element={<WatchPage/>}/><Route path="/discover" element={<Discover/>}/><Route path="/stock" element={<Stock/>}/><Route path="/planner" element={<Planner/>}/><Route path="/portfolio" element={<Portfolio/>}/><Route path="/data" element={<DataSettings/>}/><Route path="/swing" element={<Navigate to="/discover" replace/>}/><Route path="/quality" element={<Navigate to="/discover" replace/>}/><Route path="/trade-replay" element={<Navigate to="/planner" replace/>}/><Route path="*" element={<Navigate to="/home" replace/>}/></Routes><footer>StockLens · Research support only. Review sources and make your own decisions.</footer></div></main></div>
 }

@@ -5,7 +5,7 @@ import path from 'path';
 
 export default defineConfig(() => {
   const token = process.env.MYRA_LOCAL_TOKEN;
-  if (!token) throw new Error('Use Start_MYRA.bat to start the protected local proxy.');
+  if (!token) throw new Error('Use Start_StockLens.bat to start the protected local proxy.');
   return {
     root: import.meta.dirname,
     plugins: [react(),tailwindcss()],
