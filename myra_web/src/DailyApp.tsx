@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Route, Routes, Navigate, useLocation } from 'react-router-dom';
 import { LayoutDashboard, List, Search, ChartNoAxesCombined, Wallet, Settings, ArrowUpRight, RefreshCw, Plus, X, ShieldCheck, ChevronRight } from 'lucide-react';
 import { API_BASE } from './config';
@@ -19,7 +19,7 @@ async function api(path:string,init?:RequestInit){
 const post=(path:string,body:Data)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
 
-function useLoad(path:string){
+function useLoad(path:string, pollMs=0){
   const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
   const [version,setVersion]=useState(0);
   useEffect(()=>{
@@ -27,10 +27,11 @@ function useLoad(path:string){
     api(path,{signal:c.signal}).then(d=>{if(!c.signal.aborted)setData(d)}).catch(e=>{if(!c.signal.aborted)setError(message(e))}).finally(()=>{if(!c.signal.aborted)setLoading(false)});
     return ()=>c.abort();
   },[path,version]);
+  useEffect(()=>{if(!pollMs)return;const id=window.setInterval(()=>setVersion(v=>v+1),pollMs);return ()=>window.clearInterval(id)},[pollMs]);
   return {data,error,loading,refresh:()=>setVersion(v=>v+1)};
 }
 
-function Header({title,description,action}:{title:string,description:string,action?:React.ReactNode}){
+function Header({title,description,action}:{title:string,description:string,action?:ReactNode}){
   return <div className="page-head"><div><h1>{title}</h1><p>{description}</p></div>{action}</div>;
 }
 function Pill({value}:{value:string}){
@@ -40,7 +41,7 @@ function Pill({value}:{value:string}){
 function Notice({error,loading}:{error?:string,loading?:boolean}){
   return <>{loading&&<p className="notice" role="status">Reading your local data…</p>}{error&&<p className="notice error" role="alert">{error}</p>}</>;
 }
-function Metric({label,value,sub}:{label:string,value:React.ReactNode,sub?:string}){
+function Metric({label,value,sub}:{label:string,value:ReactNode,sub?:string}){
   return <div className="metric"><span>{label}</span><strong>{value}</strong>{sub&&<small>{sub}</small>}</div>;
 }
 function StockTable({rows,remove}:{rows:Data[],remove?:(t:string)=>void}){
@@ -73,8 +74,8 @@ function WatchEditor({done,monitoring,worker}:{done:()=>void,monitoring:boolean,
   </section>
 }
 function WatchPage({today=false}:{today?:boolean}){
-  const {data,error,loading,refresh}=useLoad('watchlist');
-  const plans=useLoad('plans');
+  const {data,error,loading,refresh}=useLoad('watchlist',300000);
+  const plans=useLoad('plans',300000);
   const [filter,setFilter]=useState('all'),[query,setQuery]=useState(''),[mutationError,setMutationError]=useState('');
   const rows:Data[]=data?.rows||[];
   const swing=rows.filter(r=>r.swing_status==='Review swing setup'),quality=rows.filter(r=>r.long_status==='Review long-term quality');
@@ -165,7 +166,7 @@ function Planner(){
   return <><Header title="Trade planner" description="Test past setups and calculate the cash and risk before you decide to enter."/><Notice error={error} loading={busy}/><div className="split"><section className="panel"><h2>How similar setups performed</h2><p className="fine">Historical replay uses completed signals, next-session entries and estimated trading costs.</p><label>Stock<input value={symbol} onChange={e=>setSymbol(e.target.value)}/></label><label>Holding period<select value={horizon} onChange={e=>setHorizon(Number(e.target.value))}><option value={5}>5 trading sessions</option><option value={10}>10 trading sessions</option></select></label><div className="form-row"><NumberField label="Stop distance %" value={stop} set={setStop} step={.1}/><NumberField label="Target distance %" value={target} set={setTarget} step={.1}/></div><NumberField label="Estimated cost per side %" value={fee} set={setFee} step={.1}/><button className="primary" disabled={busy} onClick={()=>run('replay')}>Check historical outcomes</button></section>
     <section className="panel"><h2>How much capital is at risk?</h2><p className="fine">Cash-only position sizing. A stop does not guarantee the maximum loss.</p><NumberField label="Available cash ₹" value={cash} set={setCash}/><div className="form-row"><NumberField label="Planned entry ₹" value={entry} set={setEntry} step={.05}/><NumberField label="Planned stop ₹" value={exit} set={setExit} step={.05}/></div><NumberField label="Maximum planned loss (% of cash)" value={risk} set={setRisk} step={.1}/><button className="primary" disabled={busy} onClick={()=>run('size')}>Calculate position size</button>{size&&<div className="facts"><div>Shares <b>{num(size.shares,0)}</b></div><div>Cash required <b>{money(size.capital_used)}</b></div><div>Planned loss <b>{money(size.planned_loss)}</b></div><div>Risk budget <b>{money(size.risk_budget)}</b></div></div>}</section></div>
     {replay&&<section className="panel"><h2>Historical evidence · {replay.ticker}</h2><p className="fine">{replay.windows} qualifying windows · {stamp(replay.first_date)} to {stamp(replay.last_date)}</p><div className="metrics three">{['target','stop','timeout'].map(k=><Metric key={k} label={k==='target'?'Target reached':k==='stop'?'Stop reached':'Period expired'} value={num(replay.counts?.[k],0)} sub={replay.windows>=20?num(replay.counts?.[k]/replay.windows*100)+'% of observed windows':undefined}/>)}</div>{replay.mean_net_return_pct!=null&&<p>Mean net outcome: <b>{pct(replay.mean_net_return_pct)}</b> · Worst observed: <b>{pct(replay.worst_net_return_pct)}</b></p>}<p className="fine">{replay.warning}</p><details><summary>Method and limitations</summary><p className="fine">{replay.method}</p>{replay.resampled_scenarios&&<p className="fine">10,000 resampled historical outcomes: {JSON.stringify(replay.scenario_counts)}. These are not independent future market simulations.</p>}</details></section>}
-    <section className="panel"><div className="section-head"><div><h2>Save and monitor your trade plan</h2><p>Uses the stock, holding period, entry and stop entered above. Add a target to keep a daily close-based watch.</p></div></div><div className="form-row"><NumberField label="Target reference ₹" value={planTarget} set={setPlanTarget} step={.05}/><button className="primary" disabled={busy} onClick={savePlan}>Save plan</button></div><Notice error={planError||plans.error}/><p className="fine">{plans.data?.note}</p><div className="table-scroll"><table><thead><tr>{['Stock','Entry','Stop','Target','Reward / risk','Sessions elapsed','Latest close','Status',''].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{(plans.data?.plans||[]).map((p:Data)=><tr key={p.id}><td>{p.ticker}</td><td>{money(p.entry)}</td><td>{money(p.stop)}</td><td>{money(p.target)}</td><td>{num(p.reward_to_risk)}×</td><td>{p.elapsed}/{p.horizon}</td><td>{money(p.close)}<small>{stamp(p.price_date)}</small></td><td>{p.status}</td><td><button className="text-button" onClick={()=>removePlan(p.id)}>Remove</button></td></tr>)}</tbody></table></div></section>
+    <section className="panel"><div className="section-head"><div><h2>Save and monitor your trade plan</h2><p>Uses the stock, holding period, entry and stop entered above. Saving also adds the ticker to your watchlist; enable monitoring there for priority refreshes.</p></div></div><div className="form-row"><NumberField label="Target reference ₹" value={planTarget} set={setPlanTarget} step={.05}/><button className="primary" disabled={busy} onClick={savePlan}>Save plan</button></div><Notice error={planError||plans.error}/><p className="fine">{plans.data?.note}</p><div className="table-scroll"><table><thead><tr>{['Stock','Entry','Stop','Target','Reward / risk','Sessions elapsed','Latest close','Status',''].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{(plans.data?.plans||[]).map((p:Data)=><tr key={p.id}><td>{p.ticker}</td><td>{money(p.entry)}</td><td>{money(p.stop)}</td><td>{money(p.target)}</td><td>{num(p.reward_to_risk)}×</td><td>{p.elapsed}/{p.horizon}</td><td>{money(p.close)}<small>{stamp(p.price_date)}</small></td><td>{p.status}</td><td><button className="text-button" onClick={()=>removePlan(p.id)}>Remove</button></td></tr>)}</tbody></table></div></section>
     <p className="fine">No orders are placed. Historical outcomes do not establish that a trade will be profitable.</p></>
 }
 function Portfolio(){

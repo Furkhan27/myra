@@ -51,6 +51,8 @@ def create(payload,db=DB):
     rows,source=intel.bars_for(ticker,db,65)
     if not rows:
         raise ValueError("No local prices for this stock; refresh first.")
+    from myra_app.delivery_watchlist import add
+    add(ticker,db)
     ident=uuid.uuid4().hex
     with closing(market.connect(db)) as conn:
         init(conn)
