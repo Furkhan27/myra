@@ -133,10 +133,18 @@ def financial_context(evidence, sector=None, today=None):
     today=today or date.today()
     fresh=bool(latest and 0<=(today-latest).days<=550)
     financial=sector in ("Financial Services","Financials","Financial")
+    currency=e.get("currency")
+    # Unknown or different statement currency is unsuitable for this INR-focused comparison.
+    if currency!="INR":
+        fresh=False
     def check(v,minimum):
         return None if v is None else v>=minimum
     def positive_three(series):
-        return None if len(series)<3 or any(v is None for _,v in series[-3:]) else all(v>0 for _,v in series[-3:])
+        if len(series)<3 or not latest or series[-1][0]!=latest or any(v is None for _,v in series[-3:]):
+            return None
+        if any(not 300<=(b[0]-a[0]).days<=430 for a,b in zip(series[-3:],series[-2:])):
+            return None
+        return all(v>0 for _,v in series[-3:])
     checks={"Annual revenue CAGR at least 5%":check(revenue,5),
             "Annual earnings CAGR at least 5%":check(earnings,5)}
     if not financial:

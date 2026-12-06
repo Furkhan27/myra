@@ -14,7 +14,7 @@ Pull the feature/local-data-setup branch, stop older processes, run Test_StockLe
 
 ## Validation and limitations
 
-Regression tests cover date alignment, stale/missing benchmark, technical references, annual trends, matching exchange filings and safe links. The branch-level Windows workflow builds/tests the app if enabled. The full local installation and real feeds still require validation. A new shortlisting rule is not evidence of profitable performance. The existing Trade planner replays the earlier baseline momentum strategy, not this new strategy; Release 2 will implement versioned out-of-sample portfolio backtesting before performance claims.
+Regression tests cover date alignment, stale/missing benchmark, technical references, annual trends, matching exchange filings and safe links. A synthetic SQLite integration checks that watchlist and Discover use the same session and swing rules. Annual cash-flow periods must end on the latest income-statement period and statement currency must be INR. The branch-level Windows workflow builds/tests the app if enabled. The full local installation and real feeds still require validation. A new shortlisting rule is not evidence of profitable performance. The existing Trade planner replays the earlier baseline momentum strategy, not this new strategy; Release 2 will implement versioned out-of-sample portfolio backtesting before performance claims.
 
 ## Future hosted deployment
 

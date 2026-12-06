@@ -101,7 +101,12 @@ def quality_screen(db=DB):
                 continue
             evaluated+=1
             fin=financial_context(data.cached(cache,ticker),f.get("sector"),market.now().date())
-            extra={"identity":data.identity(cache,ticker,bool(ticker.endswith(".NS") and f)),"financial_analysis":fin}
+            # Require a verified catalog entry or actual local history, not merely a snapshot.
+            local_history=False
+            if ticker.endswith(".NS"):
+                with closing(core.ro("myra_technical.db",db)) as tech:
+                    local_history=bool(tech.execute("SELECT 1 FROM technical_data WHERE symbol=? LIMIT 1",(ticker[:-3],)).fetchone())
+            extra={"identity":data.identity(cache,ticker,local_history),"financial_analysis":fin}
             if quality_status(base,extra)==base:
                 candidates.append({**item,**{k:core.finite(f.get(k)) for k in ("roe","sales_growth","profit_growth","pe","debt_to_equity")},"sector":f.get("sector"),"sector_median_pe":peers.get(f.get("sector")),**fin})
     candidates.sort(key=lambda x:(x["pe"]/x["sector_median_pe"],-x["revenue_cagr_pct"],x["ticker"]))
