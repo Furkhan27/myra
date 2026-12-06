@@ -71,7 +71,7 @@ def brief(ticker: str = Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_
         bars,_=intelligence.bars_for(ticker,limit=65,connections=(tech,cache))
         f=intelligence.fundamentals_for(ticker,connections=(val,cache))
         result.update(r1.evaluate(ticker,bars,f,tech,val,cache,r1.context(tech,val,cache)))
-        result["limitations"].append("Release 1 research rules are not yet validated by out-of-sample backtests. The trade planner currently replays the previous baseline momentum rules, not the new Release 1 shortlist.")
+        result["limitations"].append("Release 2 tests the Release 1 price setup rules using a chronological historical holdout and fixed exit percentages. Historical selection bias and incomplete market coverage remain; prospective profitability is unverified.")
         result["disclosures"]=data.disclosures(cache,ticker)
     return result
 
@@ -209,3 +209,89 @@ def security_search(q: str = Query(min_length=2,max_length=80)):
     with closing(market.connect()) as conn:
         return {"results":[dict(r) for r in conn.execute(
           "SELECT ticker,name,isin,exchange FROM securities WHERE active=1 AND (UPPER(name) LIKE ? ESCAPE '\\' OR UPPER(ticker) LIKE ? ESCAPE '\\') ORDER BY exchange,name LIMIT 30",(pattern,pattern))]}
+
+
+@router.get("/quant/replay")
+def quant_replay(ticker: str = Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),
+                 horizon: int=5,stop_pct: float=3,target_pct: float=6,fee_pct: float=.2,slippage_pct: float=.1):
+    from myra_app.quant_engine import replay
+    try:
+        return replay(ticker.upper(),horizon,stop_pct,target_pct,fee_pct,slippage_pct)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.post("/quant/portfolio")
+def quant_portfolio(payload: dict):
+    from myra_app.quant_engine import portfolio
+    from myra_app.quant_rules import finite
+    from myra_app.quant_engine import PORTFOLIO_LOCK
+    keys={"horizon":5,"stop":3,"target":6,"fee":.2,"slippage":.1,"capital":100000,"max_positions":5,"risk_pct":1}
+    args={k:payload.get(k,v) for k,v in keys.items()}
+    if any(not isinstance(v,(int,float)) or isinstance(v,bool) or finite(v) is None for v in args.values()):
+        raise HTTPException(status_code=422,detail="Invalid numeric inputs.")
+    for k in ("max_positions","horizon"):
+        if int(args[k])!=args[k]:
+            raise HTTPException(status_code=422,detail="Whole sessions and position counts required.")
+        args[k]=int(args[k])
+    if not PORTFOLIO_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409,detail="A portfolio test is already running.")
+    try:
+        return portfolio(**args)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+    finally:
+        PORTFOLIO_LOCK.release()
+
+
+@router.get("/paper")
+def paper_dashboard():
+    from myra_app.paper_delivery import dashboard
+    return dashboard()
+
+
+@router.post("/paper")
+def paper_create(payload: dict):
+    from myra_app.paper_delivery import queue
+    try:
+        return queue(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.post("/paper/refresh")
+def paper_refresh():
+    from myra_app.paper_delivery import refresh,dashboard
+    refresh()
+    return dashboard()
+
+
+@router.delete("/paper/{ident}")
+def paper_cancel(ident: str):
+    from myra_app.paper_delivery import cancel
+    try:
+        cancel(ident)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+    return {"status":"ok"}
+
+
+@router.get("/cloud-ai/status")
+def cloud_status():
+    from myra_app.cloud_research import status
+    return status()
+
+
+@router.post("/cloud-ai")
+def cloud_generate(payload: dict):
+    import re
+    from myra_app.cloud_research import generate
+    ticker=str(payload.get("ticker","")).upper()
+    if not re.fullmatch(r"[A-Z0-9&_-]{1,40}\.(NS|BO)",ticker):
+        raise HTTPException(status_code=422,detail="Use one public NSE or BSE ticker.")
+    if payload.get("consent") is not True:
+        raise HTTPException(status_code=422,detail="Explicit external research consent required.")
+    try:
+        return generate(ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc

@@ -1,12 +1,14 @@
 """Release 2: chronological fixed-rule historical replay and cash portfolio test."""
 from contextlib import closing
 from collections import defaultdict
+from threading import Lock
 from myra_app import delivery_research as core, delivery_market as market
 from myra_app import delivery_intelligence as intel, release1_data as data
 from myra_app.market_intelligence_rules import swing_context
 from myra_app import quant_rules as q
 
 DB=core.DB
+PORTFOLIO_LOCK=Lock()
 
 def history(ticker,tech,cache,db=DB):
     # Select a whole vendor series, never combine prices. Prefer long EOD2 for
@@ -17,9 +19,11 @@ def history(ticker,tech,cache,db=DB):
     rows,source=(local,"EOD2") if len(local)>=len(vendor) and local else (vendor,"Yahoo daily cache")
     return list(reversed([tuple(r) for r in rows])),source
 
-def signals(rows,idx):
+def signals(rows,idx,start=None):
     out={}
     for i in range(64,len(rows)):
+        if rows[i][0] not in idx or (start is not None and rows[i][0]<start):
+            continue
         window=rows[i-64:i+1]
         a=swing_context(window,intel.metrics(window),idx,window[-1][0])
         if a["status"]=="Review swing setup":
@@ -83,7 +87,7 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
             lookup={r[0]:r for r in rows}
             bars[t]=lookup
             sources[source]+=1
-            for d,score in signals(rows,idx).items():
+            for d,score in signals(rows,idx,days[cut]).items():
                 if d>=days[cut]:
                     candidates[d].append((score,t))
     cash=capital; positions={}; trades=[]; curve=[]; peak=capital; dd=0; skipped=0
