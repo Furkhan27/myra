@@ -131,7 +131,7 @@ def dashboard(db=DB,expected=None):
             assessment["quality_checks"]+=extra["financial_analysis"]["checks"]
             news=cache.execute("SELECT retrieved,headlines,error,checked FROM watch_news WHERE ticker=?",(ticker,)).fetchone()
             attempt=cache.execute("SELECT checked,error FROM attempts WHERE ticker=?",(ticker,)).fetchone()
-            rows.append({**extra,"ticker":ticker,"group_ids":memberships.get(ticker,[]),"symbol":ticker[:-3],"price_date":price_date,
+            rows.append({**extra,"provider_ticker":market.provider_ticker(ticker),"ticker":ticker,"group_ids":memberships.get(ticker,[]),"symbol":ticker[:-3],"price_date":price_date,
                 "price_source":source,"last_close":core.positive(bars[-1][4]) if bars else None,"technical":technical,
                 "fundamentals":{k:core.finite(f.get(k)) for k in ("roe","sales_growth","profit_growth","pe","debt_to_equity")},
                 "sector":f.get("sector"),"fundamentals_date":f.get("last_updated"),

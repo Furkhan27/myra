@@ -49,7 +49,7 @@ function Metric({label,value,sub}:{label:string,value:ReactNode,sub?:string}){
 function StockTable({rows,remove}:{rows:Data[],remove?:(t:string)=>void}){
   return <div className="table-scroll"><table><thead><tr><th>Stock</th><th>Last close</th><th>Past week</th><th>Short-term setup</th><th>Long-term quality</th><th>News checked</th>{remove&&<th/>}</tr></thead>
     <tbody>{rows.map(r=><tr key={r.ticker}>
-      <td><Link className="stock-name" to={stockLink(r.ticker)}>{r.symbol}<ChevronRight size={14}/></Link><small>{r.ticker.endsWith('.BO')?'BSE':'NSE'} · {stamp(r.price_date)}</small>{r.identity?.status&&r.identity.status!=='Exchange catalog match'&&<small>{r.identity.status}</small>}</td>
+      <td><Link className="stock-name" to={stockLink(r.ticker)}>{r.ticker.endsWith('.BO')&&r.identity?.name?r.identity.name:r.symbol}<ChevronRight size={14}/></Link><small>{r.ticker.endsWith('.BO')?'BSE '+r.symbol:'NSE'} · {stamp(r.price_date)}</small>{r.identity?.status&&r.identity.status!=='Exchange catalog match'&&<small>{r.identity.status}</small>}{!r.fresh_price&&r.price_error&&<small title={r.price_error}>Price check failed · {stamp(r.price_checked)}</small>}{!r.fresh_price&&r.provider_ticker&&r.provider_ticker!==r.ticker&&<small>Provider: {r.provider_ticker}</small>}</td>
       <td>{money(r.last_close)}</td><td className={r.technical?.return5>0?'up':r.technical?.return5<0?'down':''}>{pct(r.technical?.return5)}</td>
       <td><Pill value={r.swing_status}/></td><td><Pill value={r.long_status}/></td>
       <td>{r.news_error?'Check failed':r.news_retrieved?stamp(r.news_retrieved):'Not fetched'}{r.news?.length>0&&<small>{r.news.length} headlines</small>}</td>
@@ -109,7 +109,7 @@ function WatchPage({today=false}:{today?:boolean}){
   }
   const swing=rows.filter(r=>r.swing_status==='Review swing setup'),quality=rows.filter(r=>r.long_status==='Review long-term quality');
   const stale=rows.filter(r=>!r.fresh_price);
-  const visible=rows.filter(r=>r.ticker.includes(query.toUpperCase())&&(filter==='all'||filter==='swing'&&r.swing_status==='Review swing setup'||filter==='quality'&&r.long_status==='Review long-term quality'||filter==='stale'&&!r.fresh_price));
+  const visible=rows.filter(r=>(r.ticker.includes(query.toUpperCase())||String(r.identity?.name||'').toUpperCase().includes(query.toUpperCase()))&&(filter==='all'||filter==='swing'&&r.swing_status==='Review swing setup'||filter==='quality'&&r.long_status==='Review long-term quality'||filter==='stale'&&!r.fresh_price));
   const news=rows.flatMap(r=>(r.news||[]).map((item:Data)=>({...item,ticker:r.ticker}))).sort((a,b)=>String(b.published||'').localeCompare(String(a.published||''))).slice(0,6);
   async function remove(t:string){await mutate(()=>api('watchlist/'+encodeURIComponent(t)+'?group_id='+encodeURIComponent(selectedGroup),{method:'DELETE'}))}
   return <>
@@ -170,7 +170,7 @@ function Stock(){
   async function action(kind:string){
     setBusy(true);setError('');setNotice('');
     try{if(kind==='add'){const d=await post('watchlist',{text:selected,group_id:addGroup});setNotice(d.rejected.length?'Invalid symbol.':d.added?'Added to selected watchlist.':'Already in selected watchlist.');watch.refresh()}
-    else if(kind==='evidence'){await post('company-evidence',{ticker:selected});refresh();setNotice('Provider response retrieved. Check coverage below.')}
+    else if(kind==='evidence'){await post('company-evidence',{ticker:selected});refresh();watch.refresh();setNotice('Provider response retrieved. Check coverage below.')}
     else{const d=await post('local-ai',{ticker:selected,model});setAnalysis(d.analysis)}}
     catch(e){setError(message(e))}finally{setBusy(false)}
   }

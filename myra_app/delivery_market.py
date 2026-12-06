@@ -180,10 +180,44 @@ def replace_prices(conn, ticker, bars):
         conn.executemany("INSERT INTO prices VALUES (?,?,?,?,?,?,?)", [(ticker,*r) for r in bars])
 
 
+# Exchange code remains the canonical key. These explicit vendor aliases
+# correspond to Yahoo Finance company quote pages, not guessed NSE symbols.
+BSE_PROVIDER_ALIASES = {
+    "505685.BO": "TAPARIA.BO",
+    "511447.BO": "SYLPH.BO",
+    "521005.BO": "TITANIN.BO",
+    "530407.BO": "EPIC.BO",
+    "531205.BO": "SPRIGHT.BO",
+    "531814.BO": "TIRSARJ.BO",
+    "540693.BO": "SHISHIND.BO",
+    "542046.BO": "VIVIDM.BO",
+    "543285.BO": "RCAN.BO",
+    "543499.BO": "ACHYUT.BO",
+}
+
+
 def provider_ticker(ticker):
-    # Keep canonical exchange identifiers in storage; only translate at provider boundary.
-    # Yahoo's public quote for BSE scrip 540693 (Shish Industries) uses SHISHIND.BO.
-    return {"540693.BO":"SHISHIND.BO"}.get(ticker,ticker)
+    return BSE_PROVIDER_ALIASES.get(ticker,ticker)
+
+
+def requeue_aliases(conn):
+    """Recheck changed provider identities once, retaining all cached evidence."""
+    from myra_app.delivery_watchlist import init as init_watchlist
+    from myra_app.release1_data import init as init_research
+    init_watchlist(conn)
+    init_research(conn)
+    with conn:
+        for canonical,vendor in BSE_PROVIDER_ALIASES.items():
+            key="provider_mapping:"+canonical
+            if get_state(conn,key)==vendor:
+                continue
+            # Requeue stale attempts, but retain the prior price and news results.
+            conn.execute("DELETE FROM attempts WHERE ticker=?",(canonical,))
+            conn.execute("UPDATE watch_news SET checked='' WHERE ticker=?",(canonical,))
+            conn.execute("DELETE FROM release1_attempts WHERE key IN (?,?)",
+                         ("statements:"+canonical,"statements_v2:"+canonical))
+            conn.execute("INSERT INTO state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                         (key,json.dumps(vendor)))
 
 
 def refresh_batch(conn, limit=80, stop=None):
@@ -250,6 +284,7 @@ def refresh_once(limit=80, stop=None, db=DB):
         with closing(connect(db)) as conn:
             set_state(conn,"sync",{"state":"running","started":now().isoformat()})
             try:
+                requeue_aliases(conn)
                 errors = refresh_catalog(conn)
                 from myra_app.delivery_nse_reports import refresh_reports
                 reports = refresh_reports(conn, now(), stop=stop)

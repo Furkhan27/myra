@@ -21,3 +21,8 @@ class StatementMappingTests(unittest.TestCase):
     def test_vendor_alias(self):
         self.assertEqual(provider_ticker("540693.BO"),"SHISHIND.BO")
         self.assertEqual(provider_ticker("TCS.NS"),"TCS.NS")
+        self.assertEqual(provider_ticker("505685.BO"),"TAPARIA.BO")
+        self.assertEqual(provider_ticker("531814.BO"),"TIRSARJ.BO")
+        self.assertEqual(provider_ticker("543285.BO"),"RCAN.BO")
+        self.assertEqual(provider_ticker("543499.BO"),"ACHYUT.BO")
+        self.assertEqual(provider_ticker("542046.BO"),"VIVIDM.BO")
