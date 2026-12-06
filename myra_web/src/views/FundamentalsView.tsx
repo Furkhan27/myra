@@ -41,6 +41,10 @@ interface FundamentalsData {
   '52w_high': number | null;
   '52w_low': number | null;
   corporate_actions: CorporateAction[];
+  fundamental_source: string | null;
+  pbv_source: string | null;
+  screener_updated: string | null;
+  price_date: string | null;
 }
 
 const fmtPrice = (v: number | null): string =>
@@ -51,9 +55,8 @@ const fmtNum = (v: number | null, digits = 2): string =>
 
 const fmtPct = (v: number | null): string => {
   if (v == null) return '—';
-  // Stored values are fractions (e.g. 0.0665 = 6.65%); guard against
-  // already-percentage outliers.
-  const pct = Math.abs(v) <= 1.5 ? v * 100 : v;
+  // Canonical net margin is stored as a fraction.
+  const pct = v * 100;
   return `${pct.toLocaleString('en-IN', { maximumFractionDigits: 2 })}%`;
 };
 
@@ -172,7 +175,7 @@ export default function FundamentalsView({ lib }: { lib: Librarian }) {
           <div>
             <h1 className="text-xl font-bold tracking-tight text-[#fafafa]">Fundamentals</h1>
             <p className="text-xs font-mono text-[#888]">
-              Screener.in PBV / ROCE · Valuation · Price Action · Corporate Actions
+              Local fundamentals · Valuation · Price history · Recorded corporate actions
             </p>
           </div>
         </div>
@@ -224,7 +227,7 @@ export default function FundamentalsView({ lib }: { lib: Librarian }) {
             {lastUpdated && (
               <div className="flex items-center gap-1">
                 <CalendarClock size={12} aria-hidden="true" />
-                <span>Screener.in updated {lastUpdated}</span>
+                <span>{data.fundamental_source || 'Local snapshot'} retrieved {lastUpdated}</span>
               </div>
             )}
           </div>
@@ -234,7 +237,7 @@ export default function FundamentalsView({ lib }: { lib: Librarian }) {
               icon={<Activity size={14} aria-hidden="true" />}
               label="Current Price"
               value={fmtPrice(data.close)}
-              sub="Latest close"
+              sub={data.price_date ? `Stored close · ${data.price_date}` : "Latest stored close"}
             />
             <MetricCard
               icon={<TrendingUp size={14} aria-hidden="true" />}
@@ -252,13 +255,13 @@ export default function FundamentalsView({ lib }: { lib: Librarian }) {
               icon={<Coins size={14} aria-hidden="true" />}
               label="P/BV"
               value={fmtNum(data.pbv)}
-              sub="Price to book value"
+              sub={data.pbv_source ? `Price to book · ${data.pbv_source}` : "Price to book value"}
             />
             <MetricCard
               icon={<Percent size={14} aria-hidden="true" />}
               label="ROCE"
               value={data.roce != null ? `${fmtNum(data.roce)}%` : '—'}
-              sub="Return on capital employed"
+              sub={data.screener_updated ? `Screener.in · ${fmtDate(data.screener_updated)}` : "Return on capital employed"}
               accent="text-emerald-400"
             />
             <MetricCard
@@ -282,10 +285,10 @@ export default function FundamentalsView({ lib }: { lib: Librarian }) {
             <MetricCard
               icon={<Building2 size={14} aria-hidden="true" />}
               label="Free Float"
-              value={fmtMcap(data.free_float_mcap)}
+              value={data.free_float_pct != null ? `${fmtNum(data.free_float_pct)}%` : '—'}
               sub={
                 data.free_float_pct != null
-                  ? `Free-float equity ${fmtNum(data.free_float_pct)}%`
+                  ? `Estimated float market cap ${fmtMcap(data.free_float_mcap)}`
                   : 'Free-float market cap'
               }
             />
@@ -293,7 +296,7 @@ export default function FundamentalsView({ lib }: { lib: Librarian }) {
               icon={<Tag size={14} aria-hidden="true" />}
               label="Sector"
               value={data.sector || '—'}
-              sub="GICS sector classification"
+              sub="Source-reported sector"
             />
           </section>
 
@@ -316,7 +319,7 @@ export default function FundamentalsView({ lib }: { lib: Librarian }) {
               <tbody className="divide-y divide-[#ffffff0a]">
                 {data.corporate_actions.length === 0 ? (
                   <tr>
-                    <td colSpan={3} className="px-4 py-6 text-center text-[#888]">No corporate actions in the last 12 months.</td>
+                    <td colSpan={3} className="px-4 py-6 text-center text-[#888]">No corporate actions recorded locally. Feed coverage has not been verified.</td>
                   </tr>
                 ) : (
                   data.corporate_actions.map((ca, index) => (

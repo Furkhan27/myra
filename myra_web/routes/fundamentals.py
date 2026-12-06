@@ -71,6 +71,10 @@ def get_fundamentals(symbol: str):
         "52w_high": None,
         "52w_low": None,
         "corporate_actions": [],
+        "fundamental_source": None,
+        "pbv_source": None,
+        "screener_updated": None,
+        "price_date": None,
     }
 
     found = False
@@ -80,20 +84,26 @@ def get_fundamentals(symbol: str):
     if conn is not None:
         try:
             row = conn.execute(
-                "SELECT market_cap, pe, net_margin, promoter_holding_pct, sector, "
-                "free_float_market_cap, free_float_pct "
-                "FROM fundamentals WHERE symbol = ?",
+                "SELECT * FROM fundamentals WHERE symbol = ?",
                 (sym,),
             ).fetchone()
             if row:
                 found = True
-                result["market_cap"] = row["market_cap"]
-                result["pe"] = row["pe"]
-                result["net_margin"] = row["net_margin"]
-                result["promoter_holding_pct"] = row["promoter_holding_pct"]
-                result["sector"] = row["sector"]
-                result["free_float_mcap"] = row["free_float_market_cap"]
-                result["free_float_pct"] = row["free_float_pct"]
+                values = dict(row)
+                for key in ("market_cap", "pe", "net_margin", "promoter_holding_pct",
+                            "sector", "free_float_pct"):
+                    result[key] = values.get(key)
+                result["fundamental_source"] = values.get("source_ms") or values.get("source_nse")
+                result["last_updated"] = values.get("last_updated")
+                result["pbv"] = values.get("price_to_book")
+                if result["pbv"] is not None:
+                    result["pbv_source"] = result["fundamental_source"]
+                result["free_float_mcap"] = values.get("free_float_market_cap")
+                cap, pct = result["market_cap"], result["free_float_pct"]
+                if result["free_float_mcap"] is None and cap is not None and pct is not None:
+                    if cap > 0 and 0 < pct <= 100:
+                        result["free_float_mcap"] = cap * pct / 100
+
         except Exception as e:
             logger.warning("[fundamentals] valuation query failed for %s: %s", sym, e)
         finally:
@@ -109,9 +119,11 @@ def get_fundamentals(symbol: str):
             ).fetchone()
             if row:
                 found = True
-                result["pbv"] = row["pbv"]
+                if result["pbv"] is None and row["pbv"] is not None:
+                    result["pbv"] = row["pbv"]
+                    result["pbv_source"] = "Screener.in"
                 result["roce"] = row["roce"]
-                result["last_updated"] = row["last_updated"]
+                result["screener_updated"] = row["last_updated"]
         except Exception as e:
             logger.warning("[fundamentals] screener query failed for %s: %s", sym, e)
         finally:
@@ -122,12 +134,13 @@ def get_fundamentals(symbol: str):
     if conn is not None:
         try:
             row = conn.execute(
-                "SELECT close, high_52w, low_52w FROM technical_data "
+                "SELECT date, close, high_52w, low_52w FROM technical_data "
                 "WHERE symbol = ? ORDER BY date DESC LIMIT 1",
                 (sym,),
             ).fetchone()
             if row:
                 found = True
+                result["price_date"] = row["date"]
                 result["close"] = row["close"]
                 result["52w_high"] = row["high_52w"]
                 result["52w_low"] = row["low_52w"]

@@ -119,9 +119,9 @@ export default function DeliveryResearch({ mode }: { mode: Mode }) {
     {error && <p role="alert" className="text-red-400">{error}</p>}
     {(mode==='swing'||mode==='quality') && data && <div className={panel}>
       <p className="text-sm text-gray-300 mb-2">{format(data.matched)} matched / {format(data.evaluated)} evaluated / {format(data.universe)} universe. {mode==='swing'?'As of '+format(data.as_of):''}</p>
-      <p className="text-xs text-gray-400 mb-4">{format(data.method)}</p>
+      <p className="text-xs text-gray-400 mb-4">{format(data.method)} Showing up to 40 candidates. {mode==='quality'?'Equal scores are alphabetical, not a ranking of investment quality.':''}</p>
       <div className="overflow-x-auto"><table className="w-full text-sm text-left whitespace-nowrap"><thead><tr>{fields[mode].map(([key,label])=><th key={key} className="p-2 text-gray-400">{label}</th>)}</tr></thead><tbody>
-        {((data.candidates||[]) as RecordData[]).map(row=><tr key={String(row.symbol)} className="border-t border-white/10">{fields[mode].map(([key])=><td key={key} className="p-2">{key==='symbol'?<Link className="text-blue-300" to={'/chart?symbol='+encodeURIComponent(String(row.symbol))}>{format(row[key])}</Link>:format(row[key])}</td>)}</tr>)}
+        {((data.candidates||[]) as RecordData[]).map(row=><tr key={String(row.symbol)} className="border-t border-white/10">{fields[mode].map(([key])=><td key={key} className="p-2">{key==='symbol'?<Link className="text-blue-300" to={(mode==='quality'?'/fundamentals':'/chart')+'?symbol='+encodeURIComponent(String(row.symbol))}>{format(row[key])}</Link>:format(row[key])}</td>)}</tr>)}
       </tbody></table></div>
       {Number(data.matched)===0 && <p className="text-gray-400 mt-3">No candidates matched the stated rules.</p>}
     </div>}

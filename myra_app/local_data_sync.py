@@ -120,6 +120,7 @@ def snapshot(info):
         "industry": info.get("industry") or None,
         "pe": number(info.get("trailingPE")),
         "eps": number(info.get("trailingEps")),
+        "net_margin": number(info.get("profitMargins")),
         "book_value": number(info.get("bookValue")),
         "price_to_book": number(info.get("priceToBook")),
         "roe": pct("returnOnEquity"),
