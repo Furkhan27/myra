@@ -137,3 +137,27 @@ def transfer(conn,source,destination,ticker,move,stamp):
                      (destination,ticker,stamp))
         if move:
             conn.execute("DELETE FROM watch_members WHERE group_id=? AND ticker=?",(source,ticker))
+
+
+def repair_symbols(conn, replacements, apply=False):
+    """Explicit identity repair across lists; does not alter prices, plans or holdings."""
+    result=[]
+    with write(conn):
+        for old,new in replacements.items():
+            if old==new:
+                continue
+            source=conn.execute("SELECT COUNT(*) FROM watch_members WHERE ticker=?",(old,)).fetchone()[0]
+            if not source:
+                result.append({"old":old,"new":new,"status":"Not present"})
+                continue
+            row=conn.execute("SELECT name,active FROM securities WHERE ticker=?",(new,)).fetchone()
+            if not row:
+                result.append({"old":old,"new":new,"status":"Skipped: replacement not in local exchange catalog"})
+                continue
+            if apply:
+                conn.execute("""INSERT OR IGNORE INTO watch_members(group_id,ticker,added)
+                   SELECT group_id,?,added FROM watch_members WHERE ticker=?""",(new,old))
+                conn.execute("DELETE FROM watch_members WHERE ticker=?",(old,))
+            result.append({"old":old,"new":new,"name":row[0],"active":bool(row[1]),
+                           "lists":source,"status":"Replaced" if apply else "Ready"})
+    return result
