@@ -1,0 +1,186 @@
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Route, Routes, Navigate, useLocation } from 'react-router-dom';
+import { LayoutDashboard, List, Search, ChartNoAxesCombined, Wallet, Settings, ArrowUpRight, RefreshCw, Plus, X, ShieldCheck, ChevronRight } from 'lucide-react';
+import { API_BASE } from './config';
+
+type Data = Record<string, any>;
+const num=(v:any,d=2)=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-IN',{maximumFractionDigits:d}):'—';
+const money=(v:any)=>typeof v==='number'&&Number.isFinite(v)?'₹'+num(v):'—';
+const pct=(v:any)=>typeof v==='number'&&Number.isFinite(v)?(v>0?'+':'')+num(v)+'%':'—';
+const stamp=(v:any)=>v?String(v).slice(0,10):'Not available';
+const stockLink=(t:string)=>'/stock?ticker='+encodeURIComponent(t);
+const ticker=(s:string)=>s.trim().toUpperCase().includes('.')?s.trim().toUpperCase():s.trim().toUpperCase()+'.NS';
+async function api(path:string,init?:RequestInit){
+  const r=await fetch(API_BASE+'/delivery/'+path,init);
+  const d=await r.json();
+  if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:'Request failed');
+  return d;
+}
+const post=(path:string,body:Data)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+const message=(e:unknown)=>e instanceof Error?e.message:String(e);
+
+function useLoad(path:string){
+  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
+  const [version,setVersion]=useState(0);
+  useEffect(()=>{
+    const c=new AbortController();setLoading(true);setError('');
+    api(path,{signal:c.signal}).then(d=>{if(!c.signal.aborted)setData(d)}).catch(e=>{if(!c.signal.aborted)setError(message(e))}).finally(()=>{if(!c.signal.aborted)setLoading(false)});
+    return ()=>c.abort();
+  },[path,version]);
+  return {data,error,loading,refresh:()=>setVersion(v=>v+1)};
+}
+
+function Header({title,description,action}:{title:string,description:string,action?:React.ReactNode}){
+  return <div className="page-head"><div><h1>{title}</h1><p>{description}</p></div>{action}</div>;
+}
+function Pill({value}:{value:string}){
+  const positive=value.startsWith('Review');
+  return <span className={'pill '+(positive?'positive':value.includes('refresh')||value.includes('needed')?'caution':'neutral')}>{value}</span>;
+}
+function Notice({error,loading}:{error?:string,loading?:boolean}){
+  return <>{loading&&<p className="notice" role="status">Reading your local data…</p>}{error&&<p className="notice error" role="alert">{error}</p>}</>;
+}
+function Metric({label,value,sub}:{label:string,value:React.ReactNode,sub?:string}){
+  return <div className="metric"><span>{label}</span><strong>{value}</strong>{sub&&<small>{sub}</small>}</div>;
+}
+function StockTable({rows,remove}:{rows:Data[],remove?:(t:string)=>void}){
+  return <div className="table-scroll"><table><thead><tr><th>Stock</th><th>Last close</th><th>Past week</th><th>Short-term setup</th><th>Long-term quality</th><th>News checked</th>{remove&&<th/>}</tr></thead>
+    <tbody>{rows.map(r=><tr key={r.ticker}>
+      <td><Link className="stock-name" to={stockLink(r.ticker)}>{r.symbol}<ChevronRight size={14}/></Link><small>{r.ticker.endsWith('.BO')?'BSE':'NSE'} · {stamp(r.price_date)}</small></td>
+      <td>{money(r.technical?.close)}</td><td className={r.technical?.return5>0?'up':r.technical?.return5<0?'down':''}>{pct(r.technical?.return5)}</td>
+      <td><Pill value={r.swing_status}/></td><td><Pill value={r.long_status}/></td>
+      <td>{r.news_error?'Check failed':r.news_retrieved?stamp(r.news_retrieved):'Not fetched'}{r.news?.length>0&&<small>{r.news.length} headlines</small>}</td>
+      {remove&&<td><button className="icon-button" aria-label={'Remove '+r.symbol} onClick={()=>remove(r.ticker)}><X size={16}/></button></td>}
+    </tr>)}</tbody></table></div>;
+}
+function WatchEditor({done,monitoring,worker}:{done:()=>void,monitoring:boolean,worker:boolean}){
+  const [open,setOpen]=useState(false),[text,setText]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState('');
+  async function save(){
+    setBusy(true);setError('');setResult('');
+    try{const d=await post('watchlist',{text});setResult(d.added+' added'+(d.rejected.length?' · Invalid: '+d.rejected.join(', '):''));if(!d.rejected.length)setText('');done();}
+    catch(e){setError(message(e))}finally{setBusy(false)}
+  }
+  async function toggle(){
+    setBusy(true);setError('');
+    try{await post('watchlist/monitor',{enabled:!monitoring});done()}catch(e){setError(message(e))}finally{setBusy(false)}
+  }
+  return <section className="panel">
+    <div className="section-head"><div><h2>Your daily monitoring</h2><p>{monitoring?(worker?'Enabled · checks run in bounded batches while MYRA is open':'Enabled · offline launcher is not checking providers'):'Off · enable to prioritize your symbols and check public news'}</p></div><button className="secondary" disabled={busy} onClick={toggle}>{monitoring?'Pause monitoring':'Enable monitoring'}</button></div>
+    <p className="fine">Monitoring queries public ticker symbols individually through Yahoo Finance. It never sends quantities, account details or your Groww login. News coverage is not guaranteed.</p>
+    <button className="primary" onClick={()=>setOpen(!open)}><Plus size={16}/> {open?'Hide import':'Add stocks'}</button>
+    {open&&<div className="import-form"><label>Paste NSE symbols or BSE codes<textarea value={text} onChange={e=>setText(e.target.value)} placeholder={'RELIANCE, TCS, INFY\nNSE:SBIN, BSE:500325'} rows={4}/></label><p className="fine">Use exchange symbols, not company names. Up to 500 unique tickers. No broker credentials.</p><button className="primary" disabled={busy||!text.trim()} onClick={save}>Import watchlist</button></div>}
+    {result&&<p role="status" className="notice">{result}</p>}<Notice error={error}/>
+  </section>
+}
+function WatchPage({today=false}:{today?:boolean}){
+  const {data,error,loading,refresh}=useLoad('watchlist');
+  const [filter,setFilter]=useState('all'),[query,setQuery]=useState(''),[mutationError,setMutationError]=useState('');
+  const rows:Data[]=data?.rows||[];
+  const swing=rows.filter(r=>r.swing_status==='Review swing setup'),quality=rows.filter(r=>r.long_status==='Review long-term quality');
+  const stale=rows.filter(r=>!r.fresh_price);
+  const visible=rows.filter(r=>r.ticker.includes(query.toUpperCase())&&(filter==='all'||filter==='swing'&&r.swing_status==='Review swing setup'||filter==='quality'&&r.long_status==='Review long-term quality'||filter==='stale'&&!r.fresh_price));
+  const news=rows.flatMap(r=>(r.news||[]).map((item:Data)=>({...item,ticker:r.ticker}))).sort((a,b)=>String(b.published||'').localeCompare(String(a.published||''))).slice(0,6);
+  async function remove(t:string){try{await api('watchlist/'+encodeURIComponent(t),{method:'DELETE'});refresh()}catch(e){setMutationError(message(e))}}
+  return <>
+    <Header title={today?'Your market briefing':'My watchlist'} description={today?'A clear look at what deserves your attention today.':'Track the companies you care about, in one place.'} action={<button className="secondary" onClick={refresh}><RefreshCw size={16}/> Refresh view</button>}/>
+    <div className="date-line"><span className="live-dot"/> Expected completed session: {stamp(data?.expected_session)} <span>·</span> Local research, not live quotes</div>
+    <div className="metrics four"><Metric label="Stocks tracked" value={rows.length}/><Metric label="Swing setups to review" value={swing.length} sub="5–10 sessions"/><Metric label="Long-term quality matches" value={quality.length}/><Metric label="Prices needing refresh" value={stale.length}/></div>
+    <Notice error={error||mutationError} loading={loading}/>
+    <WatchEditor done={refresh} monitoring={!!data?.monitoring} worker={!!data?.worker_enabled}/>
+    <section className="panel">
+      <div className="section-head"><div><h2>{today?'Today’s watchlist':'All tracked stocks'}</h2><p>Open any stock to see the evidence, financials and trade-planning tools.</p></div><input className="search" placeholder="Find symbol…" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Find symbol"/></div>
+      <div className="tabs">{[['all','All stocks'],['swing','Swing setups'],['quality','Long-term'],['stale','Needs refresh']].map(([v,l])=><button key={v} className={filter===v?'selected':''} onClick={()=>setFilter(v)}>{l}</button>)}</div>
+      {visible.length?<StockTable rows={visible} remove={today?undefined:remove}/>:<div className="empty"><List size={28}/><h3>{rows.length?'No stocks match this filter':'Start with your Groww watchlist'}</h3><p>{rows.length?'Try another filter.':'Add your stock symbols above. The briefing will be built from available local market data.'}</p></div>}
+    </section>
+    {today&&<section className="panel"><div className="section-head"><div><h2>Company news</h2><p>Latest cached headlines from your watchlist. Read the original source before acting.</p></div></div>{news.length?news.map((r,i)=><div className="news" key={i}><span className="tag">{r.ticker}</span><a href={r.url} target="_blank" rel="noopener noreferrer">{r.title}<ArrowUpRight size={14}/></a><small>{r.publisher} · {stamp(r.published)}</small></div>):<p className="fine">No headlines retrieved yet. Enable monitoring and keep the normal launcher running.</p>}</section>}
+    <p className="fine">{data?.notes}</p>
+  </>;
+}
+function Discover(){
+  const [mode,setMode]=useState('swing');
+  const {data,error,loading,refresh}=useLoad(mode);
+  const rows:Data[]=data?.candidates||[];
+  return <><Header title="Discover opportunities" description="Explore the wider market, then add interesting companies to your own watchlist." action={<button className="secondary" onClick={refresh}><RefreshCw size={16}/> Refresh</button>}/>
+    <div className="tabs large"><button className={mode==='swing'?'selected':''} onClick={()=>setMode('swing')}>Weekly swing setups</button><button className={mode==='quality'?'selected':''} onClick={()=>setMode('quality')}>Long-term companies</button></div>
+    <Notice error={error} loading={loading}/>
+    <div className="metrics three"><Metric label="Matching filters" value={num(data?.matched,0)}/><Metric label="Stocks evaluated" value={num(data?.evaluated,0)}/><Metric label="Known universe" value={num(data?.universe,0)}/></div>
+    <section className="panel"><div className="section-head"><div><h2>{mode==='swing'?'Momentum shortlist':'Business quality shortlist'}</h2><p>{mode==='swing'?'Latest stored session: '+stamp(data?.as_of):'Based on recently retrieved financial snapshots'} · up to 40 matches shown</p></div></div>
+    <div className="table-scroll"><table><thead><tr><th>Stock</th>{mode==='swing'?<><th>Close</th><th>Past week</th><th>Past month</th><th>Typical daily range</th><th>Volume vs normal</th></>:<><th>Return on equity</th><th>Revenue growth</th><th>Earnings growth</th><th>P/E</th><th>Sector median P/E</th></>}<th/></tr></thead><tbody>{rows.map(r=><tr key={r.ticker}><td><Link to={stockLink(r.ticker)} className="stock-name">{r.symbol}</Link><small>{r.exchange} · {r.sector||r.source}</small></td>{mode==='swing'?<><td>{money(r.close)}</td><td>{pct(r.return5)}</td><td>{pct(r.return20)}</td><td>{num(r.atr_pct)}%</td><td>{num(r.volume_ratio)}×</td></>:<><td>{num(r.roe)}%</td><td>{pct(r.sales_growth)}</td><td>{pct(r.profit_growth)}</td><td>{num(r.pe)}</td><td>{num(r.sector_median_pe)}</td></>}<td><Link className="inline-link" to={stockLink(r.ticker)}>Research <ChevronRight size={14}/></Link></td></tr>)}</tbody></table></div>
+    {!loading&&!rows.length&&<p className="empty">No candidates with the available data and current rules.</p>}<details><summary>How these filters work</summary><p className="fine">{data?.method}</p><p className="fine">These are research candidates. Data coverage, costs, liquidity and future price movement can differ materially.</p></details></section></>
+}
+function PriceChart({history}:{history:Data[]}){
+  const good=history.filter(r=>typeof r.close==='number'&&Number.isFinite(r.close));
+  if(good.length<2)return <p className="fine">Price history unavailable.</p>;
+  const min=Math.min(...good.map(r=>r.close)),max=Math.max(...good.map(r=>r.close)),range=max-min||1;
+  const coords=good.map((r,i)=>[18+i/(good.length-1)*604,120-(r.close-min)/range*100]);
+  const path=coords.map(([x,y],i)=>(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)).join(' ');
+  return <div className="price-chart"><svg viewBox="0 0 640 140" role="img" aria-label="Historical closing prices">
+    {[20,70,120].map(y=><line key={y} x1="18" y1={y} x2="622" y2={y} stroke="#e3e8e5"/>)}
+    <path d={path+' L622 120 L18 120 Z'} fill="#e5f2eb"/><path d={path} stroke="#20704f" strokeWidth="2.5" fill="none" strokeLinejoin="round"/>
+    </svg><div className="chart-label"><span>{stamp(good[0].date)}</span><span>{money(min)} – {money(max)}</span><span>{stamp(good.at(-1)?.date)}</span></div></div>;
+}
+function Stock(){
+  const location=useLocation(),initial=new URLSearchParams(location.search).get('ticker')||'RELIANCE.NS';
+  const [input,setInput]=useState(initial),[selected,setSelected]=useState(initial),[model,setModel]=useState(''),[analysis,setAnalysis]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+  const {data,loading,error:loadError,refresh}=useLoad('brief?ticker='+encodeURIComponent(selected));
+  const watch=useLoad('watchlist'),row=(watch.data?.rows||[]).find((r:Data)=>r.ticker===selected);
+  useEffect(()=>{setInput(initial);setSelected(initial);setAnalysis('');setNotice('')},[initial]);
+  async function action(kind:string){
+    setBusy(true);setError('');setNotice('');
+    try{if(kind==='add'){const d=await post('watchlist',{text:selected});setNotice(d.added?'Added to watchlist.':'Already tracked.');watch.refresh()}
+    else if(kind==='evidence'){await post('company-evidence',{ticker:selected});refresh();setNotice('Provider response retrieved. Check coverage below.')}
+    else{const d=await post('local-ai',{ticker:selected,model});setAnalysis(d.analysis)}}
+    catch(e){setError(message(e))}finally{setBusy(false)}
+  }
+  const f=data?.fundamentals||{},t=data?.technical||{},evidence=data?.company_evidence||{},news=[...(row?.news||[]),...(evidence.news||[])].filter((r:Data,i:number,a:Data[])=>a.findIndex(x=>x.url===r.url)===i);
+  return <><Header title="Stock research" description="Understand the company, the price trend and what is still uncertain."/>
+    <form className="search-bar" onSubmit={e=>{e.preventDefault();setSelected(ticker(input));setAnalysis('');setNotice('')}}><Search size={20}/><input aria-label="Stock ticker" value={input} onChange={e=>setInput(e.target.value)} placeholder="RELIANCE or 500325.BO"/><button className="primary">Research</button></form>
+    <Notice error={error||loadError} loading={loading||busy}/>{notice&&<p className="notice">{notice}</p>}
+    {data&&<><section className="panel"><div className="section-head"><div><div className="eyebrow">{data.price_source||'Local data'} · {stamp(data.price_date)}</div><h2 className="stock-heading">{data.ticker}</h2></div><button className="secondary" disabled={busy} onClick={()=>action('add')}><Plus size={16}/> Add to watchlist</button></div><div className="quote">{money(t.close)} <span className={t.return5>=0?'up':'down'}>{pct(t.return5)} past week</span></div>
+      <PriceChart history={data.history||[]}/>{row&&<div className="status-pair"><Pill value={row.swing_status}/><Pill value={row.long_status}/></div>}</section>
+      <div className="split"><section className="panel"><h2>Price and momentum</h2><div className="facts"><div>Past month <b>{pct(t.return20)}</b></div><div>20-day average price <b>{money(t.sma20)}</b></div><div>50-day average price <b>{money(t.sma50)}</b></div><div>Volume compared with normal <b>{num(t.volume_ratio)}×</b></div><div>Typical daily price range <b>{num(t.atr_pct)}%</b></div><div>Typical daily traded value <b>₹{num(t.turnover_cr)} Cr</b></div><div>Recent 20-session high <b>{money(data.observed_levels?.prior_20_session_high)}</b></div><div>Recent 20-session low <b>{money(data.observed_levels?.prior_20_session_low)}</b></div></div>
+      <Link className="inline-link" to={'/planner?ticker='+encodeURIComponent(selected)}>Check historical setups & plan risk <ChevronRight size={15}/></Link></section>
+      <section className="panel"><h2>Business fundamentals</h2><p className="fine">{f.source||'Source unavailable'} · Retrieved {stamp(f.last_updated)}</p><div className="facts"><div>Sector <b>{f.sector||'—'}</b></div><div>Return on equity <b>{num(f.roe)}%</b></div><div>Revenue growth <b>{pct(f.sales_growth)}</b></div><div>Earnings growth <b>{pct(f.profit_growth)}</b></div><div>Price / earnings <b>{num(f.pe)}</b></div><div>Debt / equity <b>{num(f.debt_to_equity)}</b></div></div><button className="secondary" disabled={busy} onClick={()=>action('evidence')}>Fetch public financials & news</button></section></div>
+      {row&&<section className="panel"><h2>Why it qualifies or does not</h2><div className="split"><div><h3>Weekly setup</h3>{row.swing_checks.map((r:Data)=><p className="check-line" key={r.label}><span className={r.passed?'up':'muted'}>{r.passed?'✓':'—'}</span>{r.label}</p>)}</div><div><h3>Long-term quality</h3>{row.quality_checks.map((r:Data)=><p className="check-line" key={r.label}><span className={r.passed?'up':'muted'}>{r.passed?'✓':'—'}</span>{r.label}</p>)}</div></div></section>}
+      <section className="panel"><h2>Company news</h2><p className="fine">Headlines from secondary sources. No retrieved news does not mean nothing happened.</p>{news.length?news.map((r:Data,i:number)=><div className="news" key={i}><a href={r.url} target="_blank" rel="noopener noreferrer">{r.title}<ArrowUpRight size={14}/></a><small>{r.publisher} · {stamp(r.published)}</small></div>):<p className="fine">No headlines available.</p>}</section>
+      {evidence.retrieved&&<section className="panel"><h2>Annual financial statements</h2><p className="fine">{evidence.provider} · {evidence.currency||'Currency unknown'} · retrieved {stamp(evidence.retrieved)}. Period ends are not publication dates.</p>{Object.entries(evidence.statements||{}).map(([group,items])=>{const records=items as Data[];return <details key={group}><summary>{group.replaceAll('_',' ')}</summary>{records.length?<div className="table-scroll"><table><thead><tr>{Object.keys(records[0]).map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>{records.map((r,i)=><tr key={i}>{Object.entries(r).map(([k,v])=><td key={k}>{typeof v==='number'?num(v):v==null?'—':String(v)}</td>)}</tr>)}</tbody></table></div>:<p className="fine">Not available.</p>}</details>})}{Object.keys(evidence.errors||{}).length>0&&<p className="notice">Some provider fields could not be retrieved.</p>}</section>}
+      <section className="panel"><h2>AI research summary</h2><p className="fine">Optional: use an installed Ollama model locally. Only public company evidence is sent to the local model; no cloud fallback.</p><div className="form-row"><input placeholder="Installed model name" value={model} onChange={e=>setModel(e.target.value)}/><button className="primary" disabled={busy||!model.trim()} onClick={()=>action('ai')}>Generate summary</button></div>{analysis&&<div className="ai-text">{analysis}</div>}</section>
+      <details className="panel"><summary>Data limitations</summary>{(data.limitations||[]).map((x:string)=><p className="fine" key={x}>{x}</p>)}</details>
+    </>}</>
+}
+function NumberField({label,value,set,step=1}:{label:string,value:number,set:(v:number)=>void,step?:number}){
+  return <label>{label}<input type="number" step={step} value={value} onChange={e=>set(Number(e.target.value))}/></label>
+}
+function Planner(){
+  const initial=new URLSearchParams(useLocation().search).get('ticker')||'RELIANCE.NS';
+  const [symbol,setSymbol]=useState(initial),[horizon,setHorizon]=useState(5),[stop,setStop]=useState(3),[target,setTarget]=useState(6),[fee,setFee]=useState(.2),[entry,setEntry]=useState(100),[exit,setExit]=useState(97),[cash,setCash]=useState(100000),[risk,setRisk]=useState(1);
+  const [replay,setReplay]=useState<Data|null>(null),[size,setSize]=useState<Data|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  async function run(kind:string){setBusy(true);setError('');try{if(kind==='replay'){setReplay(null);setReplay(await api('conditioned?'+new URLSearchParams({ticker:ticker(symbol),horizon:String(horizon),stop_pct:String(stop),target_pct:String(target),fee_pct:String(fee)})))}else{setSize(null);setSize(await api('size?'+new URLSearchParams({entry:String(entry),stop:String(exit),capital:String(cash),risk_pct:String(risk),fee_pct:String(fee)})))}}catch(e){setError(message(e))}finally{setBusy(false)}}
+  return <><Header title="Trade planner" description="Test past setups and calculate the cash and risk before you decide to enter."/><Notice error={error} loading={busy}/><div className="split"><section className="panel"><h2>How similar setups performed</h2><p className="fine">Historical replay uses completed signals, next-session entries and estimated trading costs.</p><label>Stock<input value={symbol} onChange={e=>setSymbol(e.target.value)}/></label><label>Holding period<select value={horizon} onChange={e=>setHorizon(Number(e.target.value))}><option value={5}>5 trading sessions</option><option value={10}>10 trading sessions</option></select></label><div className="form-row"><NumberField label="Stop distance %" value={stop} set={setStop} step={.1}/><NumberField label="Target distance %" value={target} set={setTarget} step={.1}/></div><NumberField label="Estimated cost per side %" value={fee} set={setFee} step={.1}/><button className="primary" disabled={busy} onClick={()=>run('replay')}>Check historical outcomes</button></section>
+    <section className="panel"><h2>How much capital is at risk?</h2><p className="fine">Cash-only position sizing. A stop does not guarantee the maximum loss.</p><NumberField label="Available cash ₹" value={cash} set={setCash}/><div className="form-row"><NumberField label="Planned entry ₹" value={entry} set={setEntry} step={.05}/><NumberField label="Planned stop ₹" value={exit} set={setExit} step={.05}/></div><NumberField label="Maximum planned loss (% of cash)" value={risk} set={setRisk} step={.1}/><button className="primary" disabled={busy} onClick={()=>run('size')}>Calculate position size</button>{size&&<div className="facts"><div>Shares <b>{num(size.shares,0)}</b></div><div>Cash required <b>{money(size.capital_used)}</b></div><div>Planned loss <b>{money(size.planned_loss)}</b></div><div>Risk budget <b>{money(size.risk_budget)}</b></div></div>}</section></div>
+    {replay&&<section className="panel"><h2>Historical evidence · {replay.ticker}</h2><p className="fine">{replay.windows} qualifying windows · {stamp(replay.first_date)} to {stamp(replay.last_date)}</p><div className="metrics three">{['target','stop','timeout'].map(k=><Metric key={k} label={k==='target'?'Target reached':k==='stop'?'Stop reached':'Period expired'} value={num(replay.counts?.[k],0)} sub={replay.windows>=20?num(replay.counts?.[k]/replay.windows*100)+'% of observed windows':undefined}/>)}</div>{replay.mean_net_return_pct!=null&&<p>Mean net outcome: <b>{pct(replay.mean_net_return_pct)}</b> · Worst observed: <b>{pct(replay.worst_net_return_pct)}</b></p>}<p className="fine">{replay.warning}</p><details><summary>Method and limitations</summary><p className="fine">{replay.method}</p>{replay.resampled_scenarios&&<p className="fine">10,000 resampled historical outcomes: {JSON.stringify(replay.scenario_counts)}. These are not independent future market simulations.</p>}</details></section>}
+    <p className="fine">No orders are placed. Historical outcomes do not establish that a trade will be profitable.</p></>
+}
+function Portfolio(){
+  const {data,error,loading,refresh}=useLoad('portfolio');
+  const [symbol,setSymbol]=useState(''),[qty,setQty]=useState(1),[cost,setCost]=useState(0),[edit,setEdit]=useState(''),[busy,setBusy]=useState(false),[failure,setFailure]=useState('');
+  async function save(remove?:string){setBusy(true);setFailure('');try{
+    const s=remove||edit||symbol.trim().toUpperCase();
+    if(!remove&&(!/^[A-Z0-9&_-]{1,40}(\.(NS|BO))?$/.test(s)||!Number.isInteger(qty)||qty<=0||!Number.isFinite(cost)||cost<=0))throw Error('Enter a valid ticker, whole shares and positive average cost.');
+    const res=await fetch(API_BASE+'/portfolio/holdings'+(remove||edit?'/'+encodeURIComponent(s):''),{method:remove?'DELETE':edit?'PUT':'POST',headers:{'Content-Type':'application/json'},...(remove?{}:{body:JSON.stringify(edit?{net_qty:qty,avg_price:cost}:{symbol:s,qty,avg_price:cost,category:s.endsWith('.BO')?'BSE EQ':'NSE EQ'})})});
+    const d=await res.json();if(!res.ok||d.status!=='ok')throw Error(d.message||'Update failed');setSymbol('');setEdit('');setQty(1);setCost(0);refresh()
+  }catch(e){setFailure(message(e))}finally{setBusy(false)}}
+  return <><Header title="My portfolio" description="Track your holdings privately with the latest stored closing prices." action={<button className="secondary" onClick={refresh}><RefreshCw size={16}/> Refresh local prices</button>}/><Notice error={error||failure} loading={loading||busy}/><div className="metrics four"><Metric label="Invested" value={money(data?.invested)}/><Metric label="Portfolio value" value={money(data?.total_value)}/><Metric label="Unrealized gain / loss" value={money(data?.total_pnl)}/><Metric label="Top 3 stock weight" value={data?.top3_weight_pct==null?'—':num(data.top3_weight_pct)+'%'}/></div>
+  <section className="panel"><h2>{edit?'Edit holding':'Add holding'}</h2><div className="form-row"><label>Stock symbol<input value={symbol} disabled={!!edit} onChange={e=>setSymbol(e.target.value)} placeholder="RELIANCE"/></label><NumberField label="Shares" value={qty} set={setQty}/><NumberField label="Average cost ₹" value={cost} set={setCost} step={.01}/><button className="primary" disabled={busy} onClick={()=>save()}>{edit?'Save':'Add holding'}</button>{edit&&<button className="secondary" onClick={()=>{setEdit('');setSymbol('')}}>Cancel</button>}</div><p className="fine">Use dummy holdings until integration and security checks pass. This does not place orders.</p></section>
+  <section className="panel"><h2>Holdings</h2><p className="fine">{data?.priced||0}/{data?.total_holdings||0} holdings priced. Missing quotes are not treated as zero.</p><div className="table-scroll"><table><thead><tr>{['Stock','Shares','Avg cost','Last close','Price date','Value','Gain / loss',''].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{(data?.holdings||[]).map((h:Data)=><tr key={h.symbol}><td><Link to={stockLink(h.ticker||ticker(h.symbol))}>{h.symbol}</Link></td><td>{num(h.qty)}</td><td>{money(h.avg_price)}</td><td>{money(h.close)}</td><td>{stamp(h.price_date)}</td><td>{money(h.value)}</td><td>{money(h.pnl)}</td><td><button className="text-button" onClick={()=>{setEdit(h.symbol);setSymbol(h.symbol);setQty(h.qty);setCost(h.avg_price)}}>Edit</button> <button className="text-button" disabled={busy} onClick={()=>{if(window.confirm('Remove this holding from the local tracker?'))save(h.symbol)}}>Remove</button></td></tr>)}</tbody></table></div>{!data?.holdings?.length&&<p className="empty">No holdings recorded.</p>}</section></>
+}
+function DataSettings(){
+  const {data,error,loading,refresh}=useLoad('status'),m=data?.expanded_market||{},s=m.sync||{};
+  return <><Header title="Data & settings" description="See exactly which data MYRA has, what is missing, and when providers were checked." action={<button className="secondary" onClick={refresh}><RefreshCw size={16}/> Refresh</button>}/><Notice error={error} loading={loading}/><div className="metrics three"><Metric label="Historical NSE securities" value={num(data?.market_symbols,0)} sub={stamp(data?.market_date)}/><Metric label="Expanded listing catalog" value={num(m.catalog_total,0)}/><Metric label="New-cache latest prices" value={num(m.prices_latest,0)} sub={stamp(m.price_latest)}/></div>
+    <section className="panel"><h2>Coverage and updates</h2><div className="facts"><div>Catalog NSE <b>{num(m.NSE,0)}</b></div><div>Catalog BSE not matched to NSE <b>{num(m.BSE_only,0)}</b></div><div>Original NIFTY fundamental snapshots <b>{num(data?.fundamentals,0)}</b></div><div>New-cache fundamental snapshots <b>{num(m.fundamental_count,0)}</b></div><div>Official NSE delivery report <b>{stamp(m.official_delivery_date)} · {num(m.official_delivery_count,0)} stocks</b></div><div>Last refresh status <b>{s.state||'Not started'}</b></div><div>Last attempt completed <b>{s.finished||'—'}</b></div></div>{(s.error||Object.keys(s.catalog_errors||{}).length>0)&&<p className="notice error">{s.error||JSON.stringify(s.catalog_errors)}</p>}<details><summary>Provider diagnostics</summary><pre>{JSON.stringify(s,null,2)}</pre></details></section>
+    <section className="panel"><h2>Privacy and daily use</h2><p>Run the normal launcher for background data checks. MYRA only works while its backend is running. Offline mode does not contact market providers automatically. The existing EOD2 and new Yahoo price series stay separate.</p><p className="fine">No direct Groww access, no automated orders, no guarantee of complete coverage or profit. The protected local launcher is required; this is not a comprehensive security audit.</p></section></>
+}
+const nav=[['/home','Today',LayoutDashboard],['/watchlist','Watchlist',List],['/discover','Discover',Search],['/stock','Stock research',ChartNoAxesCombined],['/planner','Trade planner',ShieldCheck],['/portfolio','Portfolio',Wallet],['/data','Data & settings',Settings]] as const;
+export default function DailyApp(){
+  return <div className="daily-shell"><aside className="sidebar"><Link to="/home" className="brand"><span className="brand-mark"><ChartNoAxesCombined size={23}/></span><div>MYRA<small>Investment workspace</small></div></Link><div className="nav-label">WORKSPACE</div><nav>{nav.map(([to,label,Icon])=><NavLink key={to} to={to} className={({isActive})=>isActive?'active':''}><Icon size={18}/><span>{label}</span></NavLink>)}</nav><div className="sidebar-foot"><ShieldCheck size={18}/><div>Private by design<small>Local research · Cash equities</small></div></div></aside><main className="workspace"><div className="topline"><span>INDIAN EQUITIES</span><span>Research workspace</span></div><div className="content"><Routes><Route path="/home" element={<WatchPage today/>}/><Route path="/watchlist" element={<WatchPage/>}/><Route path="/discover" element={<Discover/>}/><Route path="/stock" element={<Stock/>}/><Route path="/planner" element={<Planner/>}/><Route path="/portfolio" element={<Portfolio/>}/><Route path="/data" element={<DataSettings/>}/><Route path="/swing" element={<Navigate to="/discover" replace/>}/><Route path="/quality" element={<Navigate to="/discover" replace/>}/><Route path="/trade-replay" element={<Navigate to="/planner" replace/>}/><Route path="*" element={<Navigate to="/home" replace/>}/></Routes><footer>MYRA · Research support only. Review sources and make your own decisions.</footer></div></main></div>
+}

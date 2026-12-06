@@ -217,6 +217,7 @@ def brief(ticker,db=DB):
                 "latest_close":technical["close"],"atr_pct":technical["atr_pct"],
                 "note":"Observed price levels for a manual plan; no proposed order or guaranteed exit."}
     return {"ticker":ticker,"price_source":source,"price_date":rows[-1][0] if rows else None,
+            "history":[{"date":r[0],"close":core.finite(r[4])} for r in rows if core.positive(r[4])],
             "technical":technical,"fundamentals":{k:f.get(k) for k in fields},
             "observed_levels":levels,"company_evidence":cached,
             "limitations":["Financial statements and news, when retrieved, are unverified secondary-source evidence",
