@@ -71,6 +71,7 @@ def brief(ticker: str = Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_
         bars,_=intelligence.bars_for(ticker,limit=65,connections=(tech,cache))
         f=intelligence.fundamentals_for(ticker,connections=(val,cache))
         result.update(r1.evaluate(ticker,bars,f,tech,val,cache,r1.context(tech,val,cache)))
+        result["limitations"].append("Release 1 research rules are not yet validated by out-of-sample backtests. The trade planner currently replays the previous baseline momentum rules, not the new Release 1 shortlist.")
         result["disclosures"]=data.disclosures(cache,ticker)
     return result
 

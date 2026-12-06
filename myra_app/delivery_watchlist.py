@@ -124,6 +124,7 @@ def dashboard(db=DB,expected=None):
             price_date=bars[-1][0] if bars else None
             assessment=assess(technical,f,price_date,expected,now,medians.get(f.get("sector")))
             extra=r1.evaluate(ticker,bars,f,tech,val,cache,ctx,db)
+            assessment["fresh_price"]=bool(price_date and expected and price_date==expected)
             assessment["swing_status"]=extra["swing_analysis"]["status"]
             assessment["swing_checks"]=extra["swing_analysis"]["checks"]
             assessment["long_status"]=r1.quality_status(assessment["long_status"],extra)

@@ -249,11 +249,11 @@ def refresh_once(limit=80, stop=None, db=DB):
                 reports = refresh_reports(conn, now(), stop=stop)
                 from myra_app.delivery_watchlist import refresh_news
                 news_updated = refresh_news(conn,stop,limit=25)
+                from myra_app.release1_data import refresh_extra
+                refresh_extra(conn,stop,db)
                 result = refresh_batch(conn,limit,stop)
                 result["official_reports"] = reports
                 result["watchlist_news_updated"] = news_updated
-                from myra_app.release1_data import refresh_extra
-                refresh_extra(conn,stop,db)
                 result.update(state="partial" if errors or reports["errors"] or result["failures"] else "checked",
                               catalog_errors=errors,finished=now().isoformat())
             except Exception as exc:
@@ -278,7 +278,7 @@ def worker(stop):
 def coverage(db=DB):
     with closing(connect(db)) as conn:
         rows = eligible(conn)
-        latest = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
+        latest = conn.execute("SELECT MAX(date) FROM prices WHERE ticker NOT LIKE '^%'").fetchone()[0]
         have = {r[0] for r in conn.execute("SELECT ticker FROM prices WHERE date=?", (latest,))}
         snap = {r[0] for r in conn.execute("SELECT ticker FROM snapshots")}
         official=conn.execute("SELECT MAX(date) FROM nse_delivery").fetchone()[0]

@@ -184,7 +184,7 @@ def conditioned_replay(ticker,horizon,stop_pct,target_pct,fee_pct,db=DB):
     counts={k:sum(o==k for o,_ in outcomes) for k in ("target","stop","timeout")}
     result={"ticker":ticker,"source":source,"windows":len(outcomes),"counts":counts,
             "first_date":rows[0][0] if rows else None,"last_date":rows[-1][0] if rows else None,
-            "method":"Same momentum rules on prior completed sessions; enter next open; no overlapping positions for this symbol; gap stops and same-bar stop-first; cost estimates. In-sample historical replay, not a portfolio backtest or forecast."}
+            "method":"Baseline (pre-Release 1) momentum rules on prior completed sessions; enter next open; no overlapping positions for this symbol; gap stops and same-bar stop-first; cost estimates. In-sample historical replay, not a portfolio backtest or forecast."}
     if len(outcomes)<20:
         return {**result,"warning":"Fewer than 20 qualifying windows. No probability or bootstrap estimates published."}
     rng=random.Random(42)
