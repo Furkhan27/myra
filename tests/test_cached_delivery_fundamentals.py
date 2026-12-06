@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import closing
 from unittest.mock import patch
 
 from myra_web.routes import fundamentals as route
@@ -12,7 +13,7 @@ class CachedDeliveryFundamentalsTests(unittest.TestCase):
     def test_yahoo_snapshot_and_float_without_screener(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "myra_valuation.db"
-            with sqlite3.connect(path) as conn:
+            with closing(sqlite3.connect(path)) as conn, conn:
                 conn.execute("""CREATE TABLE fundamentals (
                     symbol TEXT PRIMARY KEY, market_cap REAL, pe REAL, net_margin REAL,
                     free_float_pct REAL, price_to_book REAL, source_nse TEXT, last_updated TEXT

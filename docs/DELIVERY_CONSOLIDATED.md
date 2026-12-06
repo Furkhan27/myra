@@ -52,3 +52,5 @@ complete BSE/NSE coverage, validated portfolio backtest and calibrated
 models, security/dependency and end-to-end validation.
 
 Focused portfolio uses the existing holdings store, reads only local prices, prefers the latest official NSE closing report when available, and withholds totals when any quote is absent. Legacy portfolio analytics remain available by direct route but are not validated. Edit/remove actions change the tracker only, not broker orders.
+
+For the consolidated Windows test pass, run Test_MYRA.bat from PowerShell. It runs focused offline tests and builds using the protected Vite configuration. It does not contact data providers or run a live database migration. Use Start_MYRA.bat --offline first for isolated UI checks, or Start_MYRA.bat for public-market synchronization.
