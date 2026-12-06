@@ -1,0 +1,128 @@
+"""Release 2: chronological fixed-rule historical replay and cash portfolio test."""
+from contextlib import closing
+from collections import defaultdict
+from myra_app import delivery_research as core, delivery_market as market
+from myra_app import delivery_intelligence as intel, release1_data as data
+from myra_app.market_intelligence_rules import swing_context
+from myra_app import quant_rules as q
+
+DB=core.DB
+
+def history(ticker,tech,cache,db=DB):
+    # Select a whole vendor series, never combine prices. Prefer long EOD2 for
+    # historical tests rather than a more recent but much shorter vendor cache.
+    local=tech.execute("""SELECT date,open,high,low,close,volume,delivery_pct FROM technical_data
+        WHERE symbol=? ORDER BY date DESC LIMIT 1260""",(ticker[:-3],)).fetchall() if ticker.endswith(".NS") else []
+    vendor=cache.execute("SELECT date,open,high,low,close,volume,NULL FROM prices WHERE ticker=? ORDER BY date DESC LIMIT 1260",(ticker,)).fetchall()
+    rows,source=(local,"EOD2") if len(local)>=len(vendor) and local else (vendor,"Yahoo daily cache")
+    return list(reversed([tuple(r) for r in rows])),source
+
+def signals(rows,idx):
+    out={}
+    for i in range(64,len(rows)):
+        window=rows[i-64:i+1]
+        a=swing_context(window,intel.metrics(window),idx,window[-1][0])
+        if a["status"]=="Review swing setup":
+            out[window[-1][0]]=a["relative_nifty_pp"]
+    return out
+
+def split_sessions(idx):
+    days=sorted(d for d,v in idx.items() if core.positive(v))
+    if len(days)<100:
+        raise ValueError("At least 100 benchmark sessions required; run normal data synchronization.")
+    return days,int(len(days)*.7)
+
+def sample(rows,idx,days,start,end,horizon,stop,target,fee,slippage):
+    lookup={r[0]:r for r in rows}
+    sig=signals(rows,idx)
+    trades=[]; missing=0; i=start
+    while i+horizon<end:
+        if days[i] not in sig:
+            i+=1;continue
+        window=[lookup.get(d) for d in days[i+1:i+1+horizon]]
+        result=q.trade(window,horizon,stop,target,fee,slippage)
+        if result is None:
+            missing+=1;i+=1;continue
+        trades.append({**result,"signal_date":days[i]})
+        i+=result["sessions"]+1
+    return trades,missing
+
+def replay(ticker,horizon=5,stop=3,target=6,fee=.2,slippage=.1,db=DB):
+    q.validate(horizon,stop,target,fee,slippage)
+    with closing(core.ro("myra_technical.db",db)) as tech,closing(market.connect(db)) as cache:
+        idx=data.benchmark(cache)
+        rows,source=history(ticker,tech,cache,db)
+    if not rows:
+        raise ValueError("No stored historical prices for this ticker.")
+    # Only use overlap of price and benchmark range; keep pre-range warmup.
+    idx={d:v for d,v in idx.items() if rows[0][0]<=d<=rows[-1][0]}
+    days,cut=split_sessions(idx)
+    first,m1=sample(rows,idx,days,0,cut,horizon,stop,target,fee,slippage)
+    later,m2=sample(rows,idx,days,cut,len(days),horizon,stop,target,fee,slippage)
+    return {"ticker":ticker,"version":q.VERSION,"source":source,"first_date":days[0],"last_date":days[-1],
+            "split_date":days[cut],"earlier":q.stats(first),"holdout":q.stats(later),
+            "windows":len(first)+len(later),"counts":q.stats(first+later)["counts"],
+            "missing_windows":m1+m2,"bootstrap":q.bootstrap(later),"recent_trades":later[-20:],
+            "method":"Exact Release 1 price setup gates, fixed percentage stop/target after next-session open, 70/30 chronological split, no overlap per stock. No sector/fundamental lookahead.",
+            "warning":"Historical holdout, not untouched prospective evidence. Current surviving listings, adjusted prices, omitted dividends/rights, costs and incomplete windows can bias results. No profitability claim."}
+
+def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,max_positions=5,risk_pct=1):
+    q.validate(horizon,stop,target,fee,slippage)
+    if not core.positive(capital) or not 1000<=capital<=1e9 or max_positions not in range(1,11) or not core.positive(risk_pct) or risk_pct>2:
+        raise ValueError("Capital ₹1,000–1 billion; 1–10 positions; risk 0–2% per trade.")
+    # Current NIFTY 500 (survivor-biased); test fixed rules only on later 30%.
+    with closing(core.ro("myra_technical.db",db)) as tech,closing(market.connect(db)) as cache:
+        idx=data.benchmark(cache)
+        days,cut=split_sessions(idx)
+        candidates=defaultdict(list); bars={}; sources=defaultdict(int)
+        universe=core.universe(db)
+        for s in universe:
+            t=s+".NS"
+            rows,source=history(t,tech,cache,db)
+            if len(rows)<65:continue
+            lookup={r[0]:r for r in rows}
+            bars[t]=lookup
+            sources[source]+=1
+            for d,score in signals(rows,idx).items():
+                if d>=days[cut]:
+                    candidates[d].append((score,t))
+    cash=capital; positions={}; trades=[]; curve=[]; peak=capital; dd=0; skipped=0
+    for i in range(cut+1,len(days)):
+        d,prior=days[i],days[i-1]
+        # Entries before any same-day exits, so cash is never reused intraday.
+        if i+horizon<=len(days):
+            for _,t in sorted(candidates[prior],key=lambda x:(-x[0],x[1])):
+                if len(positions)>=max_positions:break
+                if t in positions:continue
+                bar=q.candle(bars[t].get(d))
+                if not bar:
+                    skipped+=1;continue
+                buy,lo,hi=q.enter(bar,stop,target,slippage)
+                unit=q.cost(buy,fee)
+                loss=unit-q.sale(lo,slippage,fee)
+                qty=int(min(cash,capital/max_positions)/unit)
+                qty=min(qty,int(capital*risk_pct/100/loss)) if loss>0 else 0
+                if qty<=0:continue
+                cash-=qty*unit
+                positions[t]={"qty":qty,"entry":buy,"stop":lo,"target":hi,"start":i,"entry_date":d,"cost":qty*unit}
+        for t,p in list(positions.items()):
+            bar=q.candle(bars[t].get(d))
+            if not bar:
+                return {"version":q.VERSION,"incomplete":True,"warning":f"Missing/invalid candle for open position {t} on {d}; no performance statistics published."}
+            outcome=q.exit_bar(bar,p["stop"],p["target"],i-p["start"]+1>=horizon)
+            if outcome:
+                reason,raw=outcome; proceeds=p["qty"]*q.sale(raw,slippage,fee)
+                cash+=proceeds
+                trades.append({"ticker":t,"entry_date":p["entry_date"],"exit_date":d,"reason":reason,
+                    "net_pct":(proceeds/p["cost"]-1)*100,"pnl":proceeds-p["cost"]})
+                del positions[t]
+        equity=cash+sum(p["qty"]*q.sale(q.candle(bars[t][d])[3],slippage,fee) for t,p in positions.items())
+        peak=max(peak,equity);dd=max(dd,(1-equity/peak)*100)
+        curve.append({"date":d,"equity":round(equity,2)})
+    if positions:
+        raise RuntimeError("Unexpected unclosed position")
+    return {"version":q.VERSION,"start":days[cut+1],"end":days[-1],"universe":len(universe),"loaded":len(bars),
+            "sources":dict(sources),"capital":capital,"final_equity":round(cash,2),"net_return_pct":round((cash/capital-1)*100,3),
+            "max_drawdown_pct":round(dd,3),"benchmark_return_pct":round((idx[days[-1]]/idx[days[cut+1]]-1)*100,3),
+            "stats":q.stats(trades),"skipped_missing_entry":skipped,"curve":curve,"recent_trades":trades[-30:],
+            "warning":"Current NIFTY 500 membership, not historical membership. Fixed risk on initial cash, no leverage, no same-day cash reuse, estimated symmetric costs; index is price-only close-to-close. This historical holdout is not prospective validation."}

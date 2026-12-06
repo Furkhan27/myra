@@ -47,15 +47,15 @@ def benchmark(conn):
 
 
 def refresh_benchmark(conn):
-    if not due(conn,"benchmark",3):
+    if not due(conn,"benchmark_v2",3):
         return
     try:
         import yfinance as yf
-        bars=market.extract_bars(yf.Ticker(BENCHMARK).history(period="1y",interval="1d",auto_adjust=False,actions=False,timeout=20))
+        bars=market.extract_bars(yf.Ticker(BENCHMARK).history(period="5y",interval="1d",auto_adjust=False,actions=False,timeout=20))
         market.replace_prices(conn,BENCHMARK,bars)
-        attempt(conn,"benchmark")
+        attempt(conn,"benchmark_v2")
     except Exception as exc:
-        attempt(conn,"benchmark",str(exc)[:240])
+        attempt(conn,"benchmark_v2",str(exc)[:240])
 
 
 def parse_date(value):
