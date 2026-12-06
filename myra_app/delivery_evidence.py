@@ -32,7 +32,7 @@ def statement_rows(frame, kind):
     result=[]
     if frame is None or frame.empty:
         return result
-    for col in list(frame.columns)[:4]:
+    for col in sorted(frame.columns,reverse=True)[:5]:
         period=str(col)[:10]
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",period):
             continue
@@ -46,7 +46,10 @@ def statement_rows(frame, kind):
 
 def safe_news(items):
     result=[]
-    for item in items[:15]:
+    seen=set()
+    for item in items[:30]:
+        if not isinstance(item,dict):
+            continue
         data=item.get("content") or item
         if not isinstance(data,dict):
             continue
@@ -67,6 +70,9 @@ def safe_news(items):
                 published=datetime.fromtimestamp(published,timezone.utc).isoformat()
             except (ValueError,OverflowError,OSError):
                 published=None
+        if url in seen or len(result)>=15:
+            continue
+        seen.add(url)
         result.append({"title":title,"publisher":str(provider or "Unknown"),
                        "published":str(published) if published else None,"url":url})
     return result
@@ -79,7 +85,7 @@ def refresh(ticker,db=DB):
     obj=yf.Ticker(ticker)
     errors={}
     output={"ticker":ticker,"provider":"Yahoo Finance (unverified secondary source)",
-            "currency":None,"statements":{},"news":[],"errors":errors}
+            "currency":None,"statements":{},"quarterly_statements":{},"news":[],"errors":errors,"events":{}}
     try:
         info=obj.info
         output["currency"]=info.get("financialCurrency")
@@ -92,11 +98,43 @@ def refresh(ticker,db=DB):
         except Exception as exc:
             errors[kind]=str(exc)[:200]
             output["statements"][kind]=[]
+    for kind,getter in (("income",obj.get_income_stmt),("balance",obj.get_balance_sheet),("cash_flow",obj.get_cash_flow)):
+        try:
+            output["quarterly_statements"][kind]=statement_rows(getter(freq="quarterly"),kind)
+        except Exception as exc:
+            errors["quarterly_"+kind]=str(exc)[:200]
+            output["quarterly_statements"][kind]=[]
+    try:
+        actions=obj.actions
+        records=[]
+        if actions is not None and not actions.empty:
+            for day,row in actions.tail(30).iterrows():
+                for kind in ("Dividends","Stock Splits"):
+                    v=finite(row.get(kind))
+                    if v is not None and v>0:
+                        records.append({"date":str(day)[:10],"type":kind,"value":v})
+        output["events"]["corporate_actions"]=records
+    except Exception as exc:
+        errors["corporate_actions"]=str(exc)[:200]
+    try:
+        cal=obj.calendar or {}
+        if isinstance(cal,dict):
+            dates=cal.get("Earnings Date") or []
+            if not isinstance(dates,(list,tuple)):
+                dates=[dates]
+            output["events"]["estimated_earnings_dates"]=[str(x)[:10] for x in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}",str(x)[:10])]
+    except Exception as exc:
+        errors["earnings_calendar"]=str(exc)[:200]
     try:
         output["news"]=safe_news(obj.news or [])
     except Exception as exc:
         errors["news"]=str(exc)[:200]
     # Currency and actual period explicitly displayed, never imply audited statements.
+    # Retain the prior entire snapshot if all statement retrievals failed or were empty.
+    if not any(output["statements"].values()) and not any(output["quarterly_statements"].values()):
+        previous=read_cached(ticker,db)
+        if previous:
+            raise ValueError("No usable financial statements returned; previous evidence retained.")
     stamp=market.now().isoformat()
     with closing(market.connect(db)) as conn:
         init(conn)
