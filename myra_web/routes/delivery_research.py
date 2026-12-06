@@ -120,3 +120,25 @@ def watchlist_monitor(payload: dict):
         raise HTTPException(status_code=422,detail="enabled must be true or false")
     monitoring(enabled)
     return {"enabled":enabled}
+
+
+@router.get("/plans")
+def plans():
+    from myra_app.delivery_plans import list_plans
+    return list_plans()
+
+
+@router.post("/plans")
+def plan_create(payload: dict):
+    from myra_app.delivery_plans import create
+    try:
+        return create(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.delete("/plans/{ident}")
+def plan_delete(ident: str):
+    from myra_app.delivery_plans import delete
+    delete(ident)
+    return {"status":"ok"}

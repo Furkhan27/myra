@@ -23,7 +23,7 @@ function useLoad(path:string){
   const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
   const [version,setVersion]=useState(0);
   useEffect(()=>{
-    const c=new AbortController();setLoading(true);setError('');
+    const c=new AbortController();setLoading(true);setError('');setData(null);
     api(path,{signal:c.signal}).then(d=>{if(!c.signal.aborted)setData(d)}).catch(e=>{if(!c.signal.aborted)setError(message(e))}).finally(()=>{if(!c.signal.aborted)setLoading(false)});
     return ()=>c.abort();
   },[path,version]);
@@ -47,7 +47,7 @@ function StockTable({rows,remove}:{rows:Data[],remove?:(t:string)=>void}){
   return <div className="table-scroll"><table><thead><tr><th>Stock</th><th>Last close</th><th>Past week</th><th>Short-term setup</th><th>Long-term quality</th><th>News checked</th>{remove&&<th/>}</tr></thead>
     <tbody>{rows.map(r=><tr key={r.ticker}>
       <td><Link className="stock-name" to={stockLink(r.ticker)}>{r.symbol}<ChevronRight size={14}/></Link><small>{r.ticker.endsWith('.BO')?'BSE':'NSE'} · {stamp(r.price_date)}</small></td>
-      <td>{money(r.technical?.close)}</td><td className={r.technical?.return5>0?'up':r.technical?.return5<0?'down':''}>{pct(r.technical?.return5)}</td>
+      <td>{money(r.last_close)}</td><td className={r.technical?.return5>0?'up':r.technical?.return5<0?'down':''}>{pct(r.technical?.return5)}</td>
       <td><Pill value={r.swing_status}/></td><td><Pill value={r.long_status}/></td>
       <td>{r.news_error?'Check failed':r.news_retrieved?stamp(r.news_retrieved):'Not fetched'}{r.news?.length>0&&<small>{r.news.length} headlines</small>}</td>
       {remove&&<td><button className="icon-button" aria-label={'Remove '+r.symbol} onClick={()=>remove(r.ticker)}><X size={16}/></button></td>}
@@ -74,6 +74,7 @@ function WatchEditor({done,monitoring,worker}:{done:()=>void,monitoring:boolean,
 }
 function WatchPage({today=false}:{today?:boolean}){
   const {data,error,loading,refresh}=useLoad('watchlist');
+  const plans=useLoad('plans');
   const [filter,setFilter]=useState('all'),[query,setQuery]=useState(''),[mutationError,setMutationError]=useState('');
   const rows:Data[]=data?.rows||[];
   const swing=rows.filter(r=>r.swing_status==='Review swing setup'),quality=rows.filter(r=>r.long_status==='Review long-term quality');
@@ -82,7 +83,7 @@ function WatchPage({today=false}:{today?:boolean}){
   const news=rows.flatMap(r=>(r.news||[]).map((item:Data)=>({...item,ticker:r.ticker}))).sort((a,b)=>String(b.published||'').localeCompare(String(a.published||''))).slice(0,6);
   async function remove(t:string){try{await api('watchlist/'+encodeURIComponent(t),{method:'DELETE'});refresh()}catch(e){setMutationError(message(e))}}
   return <>
-    <Header title={today?'Your market briefing':'My watchlist'} description={today?'A clear look at what deserves your attention today.':'Track the companies you care about, in one place.'} action={<button className="secondary" onClick={refresh}><RefreshCw size={16}/> Refresh view</button>}/>
+    <Header title={today?'Your market briefing':'My watchlist'} description={today?'A clear look at what deserves your attention today.':'Track the companies you care about, in one place.'} action={<button className="secondary" onClick={()=>{refresh();plans.refresh()}}><RefreshCw size={16}/> Refresh view</button>}/>
     <div className="date-line"><span className="live-dot"/> Expected completed session: {stamp(data?.expected_session)} <span>·</span> Local research, not live quotes</div>
     <div className="metrics four"><Metric label="Stocks tracked" value={rows.length}/><Metric label="Swing setups to review" value={swing.length} sub="5–10 sessions"/><Metric label="Long-term quality matches" value={quality.length}/><Metric label="Prices needing refresh" value={stale.length}/></div>
     <Notice error={error||mutationError} loading={loading}/>
@@ -92,6 +93,7 @@ function WatchPage({today=false}:{today?:boolean}){
       <div className="tabs">{[['all','All stocks'],['swing','Swing setups'],['quality','Long-term'],['stale','Needs refresh']].map(([v,l])=><button key={v} className={filter===v?'selected':''} onClick={()=>setFilter(v)}>{l}</button>)}</div>
       {visible.length?<StockTable rows={visible} remove={today?undefined:remove}/>:<div className="empty"><List size={28}/><h3>{rows.length?'No stocks match this filter':'Start with your Groww watchlist'}</h3><p>{rows.length?'Try another filter.':'Add your stock symbols above. The briefing will be built from available local market data.'}</p></div>}
     </section>
+    {today&&<section className="panel"><div className="section-head"><div><h2>Trade plans to review</h2><p>Daily closing-price checks for your saved reference levels.</p></div><Link className="inline-link" to="/planner">Manage plans <ChevronRight size={14}/></Link></div><Notice error={plans.error}/>{(plans.data?.plans||[]).length?<div className="table-scroll"><table><thead><tr><th>Stock</th><th>Latest close</th><th>Price date</th><th>Plan status</th></tr></thead><tbody>{plans.data?.plans.map((p:Data)=><tr key={p.id}><td><Link to={stockLink(p.ticker)}>{p.ticker}</Link></td><td>{money(p.close)}</td><td>{stamp(p.price_date)}</td><td>{p.status}</td></tr>)}</tbody></table></div>:<p className="fine">No saved plans yet. Create one in Trade planner after reviewing a stock.</p>}</section>}
     {today&&<section className="panel"><div className="section-head"><div><h2>Company news</h2><p>Latest cached headlines from your watchlist. Read the original source before acting.</p></div></div>{news.length?news.map((r,i)=><div className="news" key={i}><span className="tag">{r.ticker}</span><a href={r.url} target="_blank" rel="noopener noreferrer">{r.title}<ArrowUpRight size={14}/></a><small>{r.publisher} · {stamp(r.published)}</small></div>):<p className="fine">No headlines retrieved yet. Enable monitoring and keep the normal launcher running.</p>}</section>}
     <p className="fine">{data?.notes}</p>
   </>;
@@ -152,13 +154,18 @@ function NumberField({label,value,set,step=1}:{label:string,value:number,set:(v:
   return <label>{label}<input type="number" step={step} value={value} onChange={e=>set(Number(e.target.value))}/></label>
 }
 function Planner(){
+  const plans=useLoad('plans');
+  const [planTarget,setPlanTarget]=useState(106),[planError,setPlanError]=useState('');
   const initial=new URLSearchParams(useLocation().search).get('ticker')||'RELIANCE.NS';
   const [symbol,setSymbol]=useState(initial),[horizon,setHorizon]=useState(5),[stop,setStop]=useState(3),[target,setTarget]=useState(6),[fee,setFee]=useState(.2),[entry,setEntry]=useState(100),[exit,setExit]=useState(97),[cash,setCash]=useState(100000),[risk,setRisk]=useState(1);
   const [replay,setReplay]=useState<Data|null>(null),[size,setSize]=useState<Data|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   async function run(kind:string){setBusy(true);setError('');try{if(kind==='replay'){setReplay(null);setReplay(await api('conditioned?'+new URLSearchParams({ticker:ticker(symbol),horizon:String(horizon),stop_pct:String(stop),target_pct:String(target),fee_pct:String(fee)})))}else{setSize(null);setSize(await api('size?'+new URLSearchParams({entry:String(entry),stop:String(exit),capital:String(cash),risk_pct:String(risk),fee_pct:String(fee)})))}}catch(e){setError(message(e))}finally{setBusy(false)}}
+  async function savePlan(){setPlanError('');setBusy(true);try{await post('plans',{ticker:ticker(symbol),entry,stop:exit,target:planTarget,horizon});plans.refresh()}catch(e){setPlanError(message(e))}finally{setBusy(false)}}
+  async function removePlan(id:string){setPlanError('');try{await api('plans/'+encodeURIComponent(id),{method:'DELETE'});plans.refresh()}catch(e){setPlanError(message(e))}}
   return <><Header title="Trade planner" description="Test past setups and calculate the cash and risk before you decide to enter."/><Notice error={error} loading={busy}/><div className="split"><section className="panel"><h2>How similar setups performed</h2><p className="fine">Historical replay uses completed signals, next-session entries and estimated trading costs.</p><label>Stock<input value={symbol} onChange={e=>setSymbol(e.target.value)}/></label><label>Holding period<select value={horizon} onChange={e=>setHorizon(Number(e.target.value))}><option value={5}>5 trading sessions</option><option value={10}>10 trading sessions</option></select></label><div className="form-row"><NumberField label="Stop distance %" value={stop} set={setStop} step={.1}/><NumberField label="Target distance %" value={target} set={setTarget} step={.1}/></div><NumberField label="Estimated cost per side %" value={fee} set={setFee} step={.1}/><button className="primary" disabled={busy} onClick={()=>run('replay')}>Check historical outcomes</button></section>
     <section className="panel"><h2>How much capital is at risk?</h2><p className="fine">Cash-only position sizing. A stop does not guarantee the maximum loss.</p><NumberField label="Available cash ₹" value={cash} set={setCash}/><div className="form-row"><NumberField label="Planned entry ₹" value={entry} set={setEntry} step={.05}/><NumberField label="Planned stop ₹" value={exit} set={setExit} step={.05}/></div><NumberField label="Maximum planned loss (% of cash)" value={risk} set={setRisk} step={.1}/><button className="primary" disabled={busy} onClick={()=>run('size')}>Calculate position size</button>{size&&<div className="facts"><div>Shares <b>{num(size.shares,0)}</b></div><div>Cash required <b>{money(size.capital_used)}</b></div><div>Planned loss <b>{money(size.planned_loss)}</b></div><div>Risk budget <b>{money(size.risk_budget)}</b></div></div>}</section></div>
     {replay&&<section className="panel"><h2>Historical evidence · {replay.ticker}</h2><p className="fine">{replay.windows} qualifying windows · {stamp(replay.first_date)} to {stamp(replay.last_date)}</p><div className="metrics three">{['target','stop','timeout'].map(k=><Metric key={k} label={k==='target'?'Target reached':k==='stop'?'Stop reached':'Period expired'} value={num(replay.counts?.[k],0)} sub={replay.windows>=20?num(replay.counts?.[k]/replay.windows*100)+'% of observed windows':undefined}/>)}</div>{replay.mean_net_return_pct!=null&&<p>Mean net outcome: <b>{pct(replay.mean_net_return_pct)}</b> · Worst observed: <b>{pct(replay.worst_net_return_pct)}</b></p>}<p className="fine">{replay.warning}</p><details><summary>Method and limitations</summary><p className="fine">{replay.method}</p>{replay.resampled_scenarios&&<p className="fine">10,000 resampled historical outcomes: {JSON.stringify(replay.scenario_counts)}. These are not independent future market simulations.</p>}</details></section>}
+    <section className="panel"><div className="section-head"><div><h2>Save and monitor your trade plan</h2><p>Uses the stock, holding period, entry and stop entered above. Add a target to keep a daily close-based watch.</p></div></div><div className="form-row"><NumberField label="Target reference ₹" value={planTarget} set={setPlanTarget} step={.05}/><button className="primary" disabled={busy} onClick={savePlan}>Save plan</button></div><Notice error={planError||plans.error}/><p className="fine">{plans.data?.note}</p><div className="table-scroll"><table><thead><tr>{['Stock','Entry','Stop','Target','Reward / risk','Sessions elapsed','Latest close','Status',''].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{(plans.data?.plans||[]).map((p:Data)=><tr key={p.id}><td>{p.ticker}</td><td>{money(p.entry)}</td><td>{money(p.stop)}</td><td>{money(p.target)}</td><td>{num(p.reward_to_risk)}×</td><td>{p.elapsed}/{p.horizon}</td><td>{money(p.close)}<small>{stamp(p.price_date)}</small></td><td>{p.status}</td><td><button className="text-button" onClick={()=>removePlan(p.id)}>Remove</button></td></tr>)}</tbody></table></div></section>
     <p className="fine">No orders are placed. Historical outcomes do not establish that a trade will be profitable.</p></>
 }
 function Portfolio(){

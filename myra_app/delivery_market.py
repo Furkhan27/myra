@@ -183,14 +183,21 @@ def replace_prices(conn, ticker, bars):
 def refresh_batch(conn, limit=80, stop=None):
     import yfinance as yf
     candidates = eligible(conn)
-    from myra_app.delivery_watchlist import tickers
+    from myra_app.delivery_watchlist import tickers, expected_session
     priority=set(tickers(conn,True))
+    expected=expected_session() if priority else None
     known={r["ticker"] for r in candidates}
     candidates.extend({"ticker":t,"exchange":"NSE" if t.endswith(".NS") else "BSE","symbol":t[:-3]}
                       for t in priority if t not in known)
     attempts = {r["ticker"]:r["checked"] for r in conn.execute("SELECT ticker,checked FROM attempts")}
     cutoff = (now() - timedelta(hours=22)).isoformat()
-    pending = sorted((r for r in candidates if attempts.get(r["ticker"], "") < cutoff),
+    latest={r[0]:r[1] for r in conn.execute("SELECT ticker,MAX(date) FROM prices GROUP BY ticker")}
+    retry=(now()-timedelta(hours=3)).isoformat()
+    def due(r):
+        t=r["ticker"]
+        checked=attempts.get(t,"")
+        return checked<cutoff or (t in priority and expected and (latest.get(t) or "")<expected and checked<retry)
+    pending = sorted((r for r in candidates if due(r)),
                      key=lambda r: (r["ticker"] not in priority,attempts.get(r["ticker"], ""),r["exchange"]!="NSE",r["symbol"]))
     counts = {"attempted":0,"prices_updated":0,"fundamentals_updated":0,"failures":0}
     for row in pending[:limit]:
@@ -240,10 +247,11 @@ def refresh_once(limit=80, stop=None, db=DB):
                 errors = refresh_catalog(conn)
                 from myra_app.delivery_nse_reports import refresh_reports
                 reports = refresh_reports(conn, now(), stop=stop)
+                from myra_app.delivery_watchlist import refresh_news
+                news_updated = refresh_news(conn,stop,limit=25)
                 result = refresh_batch(conn,limit,stop)
                 result["official_reports"] = reports
-                from myra_app.delivery_watchlist import refresh_news
-                result["watchlist_news_updated"] = refresh_news(conn,stop)
+                result["watchlist_news_updated"] = news_updated
                 result.update(state="partial" if errors or reports["errors"] or result["failures"] else "checked",
                               catalog_errors=errors,finished=now().isoformat())
             except Exception as exc:

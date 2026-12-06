@@ -73,13 +73,16 @@ def expected_session():
 def sector_medians(val,cache):
     groups=defaultdict(list)
     seen=set()
-    for row in val.execute("SELECT symbol,sector,pe FROM fundamentals"):
+    cutoff=(market.now()-timedelta(days=45)).date().isoformat()
+    for row in val.execute("SELECT symbol,sector,pe,last_updated FROM fundamentals"):
+        if str(row["last_updated"] or "")[:10]<cutoff:
+            continue
         p=core.positive(row["pe"])
         if p and row["sector"]:
             groups[row["sector"]].append(p)
             seen.add(row["symbol"]+".NS")
-    for row in cache.execute("SELECT ticker,data FROM snapshots"):
-        if row[0] in seen:
+    for row in cache.execute("SELECT ticker,data,retrieved FROM snapshots"):
+        if row[0] in seen or str(row[2] or "")[:10]<cutoff:
             continue
         f=json.loads(row[1])
         p=core.positive(f.get("pe"))
@@ -106,7 +109,7 @@ def dashboard(db=DB,expected=None):
             news=cache.execute("SELECT retrieved,headlines,error,checked FROM watch_news WHERE ticker=?",(ticker,)).fetchone()
             attempt=cache.execute("SELECT checked,error FROM attempts WHERE ticker=?",(ticker,)).fetchone()
             rows.append({"ticker":ticker,"symbol":ticker[:-3],"price_date":price_date,
-                "price_source":source,"technical":technical,
+                "price_source":source,"last_close":core.positive(bars[-1][4]) if bars else None,"technical":technical,
                 "fundamentals":{k:core.finite(f.get(k)) for k in ("roe","sales_growth","profit_growth","pe","debt_to_equity")},
                 "sector":f.get("sector"),"fundamentals_date":f.get("last_updated"),
                 "news":json.loads(news[1]) if news and news[1] else [],
