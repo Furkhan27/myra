@@ -13,8 +13,10 @@ export default function PositionSizer({ entryPrice, stopLossPrice, symbol }: Pos
 
     const riskPerTrade = accountSize * (riskPct / 100);
     const riskPerShare = entryPrice - stopLossPrice;
-    const positionSize = riskPerShare > 0
-        ? Math.floor(riskPerTrade / riskPerShare) : 0;
+    const positionSize = Number.isFinite(accountSize) && Number.isFinite(riskPct)
+        && accountSize > 0 && riskPct > 0 && riskPct <= 5 && entryPrice > 0
+        && stopLossPrice > 0 && riskPerShare > 0
+        ? Math.min(Math.floor(riskPerTrade / riskPerShare), Math.floor(accountSize / entryPrice)) : 0;
     const positionValue = positionSize * entryPrice;
     const positionPct = accountSize > 0
         ? (positionValue / accountSize * 100).toFixed(1) : '0';
@@ -78,9 +80,9 @@ export default function PositionSizer({ entryPrice, stopLossPrice, symbol }: Pos
                     </div>
                 </div>
                 <div className="bg-[#2a2c34] rounded p-2">
-                    <div className="text-[12px] text-[#888] font-mono">Max Loss</div>
+                    <div className="text-[12px] text-[#888] font-mono">Planned loss</div>
                     <div className="text-sm text-red-400 font-mono">
-                        ₹{riskPerTrade.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                        ₹{(positionSize * riskPerShare).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                     </div>
                 </div>
             </div>

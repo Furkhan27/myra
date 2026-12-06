@@ -10,7 +10,6 @@ import MissionControlView from './views/MissionControl';
 import SettingsView from './views/Settings';
 const HistoricalSearchView = lazy(() => import('./views/HistoricalSearch'));
 const SectorFlowView = lazy(() => import('./views/SectorFlow'));
-const GhostSimulatorView = lazy(() => import('./views/GhostSimulator'));
 const MultibaggerMatrixView = lazy(() => import('./views/MultibaggerMatrix'));
 const InstDOMView = lazy(() => import('./views/InstDOM'));
 const FiiDiiScannerView = lazy(() => import('./views/FiiDiiScanner'));
@@ -32,6 +31,7 @@ import HealthStatusBar from './components/HealthStatusBar';
 import { SavedWorkspaces } from './components/SavedWorkspaces';
 import ScannerPresetsPanel from './components/ScannerPresetsPanel';
 import Navbar from './components/Navbar';
+import DeliveryResearch from './views/DeliveryResearch';
 import { LiveRegion } from './components/LiveRegion';
 const MLLabView = lazy(() => import('./views/MLLabView'));
 const LaunchpadScannerView = lazy(() => import('./views/LaunchpadScanner'));
@@ -109,6 +109,14 @@ const TABS = [
   { id: 'Ghost Simulator', path: '/ghost-simulator', icon: '👻', category: 'experimental' },
 ];
 
+// Keep the legacy route registry for internal navigation; show a focused subset.
+const PRIMARY_TABS = [
+  { id: 'Home', path: '/home', icon: '⌂', category: 'dashboard' },
+  { id: 'Swing', path: '/swing', icon: '↗', category: 'dashboard' },
+  { id: 'Long-term', path: '/quality', icon: '◈', category: 'dashboard' },
+  { id: 'Research & Risk', path: '/trade-replay', icon: '◇', category: 'dashboard' },
+  ...TABS.filter(t => ['/portfolio','/chart','/fundamentals','/deep-fundamentals','/trigger','/super-breakout','/darvas-box-pro','/multibagger-pro-scanner','/price-delivery-divergence','/data-sync','/sector-flow'].includes(t.path)),
+];
 const ACCENT_MAP: Record<string, { bg600: string; bg50020: string; text300: string; bg500: string; text400: string }> = {
   indigo: { bg600: 'bg-indigo-600', bg50020: 'bg-indigo-500/20', text300: 'text-indigo-300', bg500: 'bg-indigo-500', text400: 'text-indigo-400' },
   cyan: { bg600: 'bg-cyan-600', bg50020: 'bg-cyan-500/20', text300: 'text-cyan-300', bg500: 'bg-cyan-500', text400: 'text-cyan-400' },
@@ -253,8 +261,8 @@ export default function App() {
           <header className="flex justify-between items-center w-full gap-2 shrink-0 h-8 mb-1">
             <div className="flex items-center gap-2 h-full">
               <div className="flex items-baseline gap-2">
-                <h2 className="text-base font-semibold leading-none">Quantitative Engine Dashboard</h2>
-                <p className="text-[12px] text-[#888] hidden sm:block">Librarian v3.2: Myra React Bridge</p>
+                <h2 className="text-base font-semibold leading-none">MYRA · Delivery Investing</h2>
+                <p className="text-[12px] text-[#888] hidden sm:block">Indian equity research</p>
               </div>
             </div>
             <div className="px-4 flex items-center gap-2">
@@ -313,9 +321,13 @@ export default function App() {
             </div>
           )}
 
-          <Navbar tabs={TABS} />
+          <Navbar tabs={PRIMARY_TABS} />
           <div className="flex-1 min-h-0">
             <Routes>
+                <Route path="/home" element={<DeliveryResearch mode="home" />} />
+                <Route path="/swing" element={<DeliveryResearch mode="swing" />} />
+                <Route path="/quality" element={<DeliveryResearch mode="quality" />} />
+                <Route path="/trade-replay" element={<DeliveryResearch mode="replay" />} />
                 <Route path="/mission-control" element={<MissionControlView lib={librarian} navigateTo={(tab) => {
                   const target = TABS.find(t => t.id === tab);
                   if (target) navigate(target.path);
@@ -345,7 +357,7 @@ export default function App() {
                 <Route path="/deep-fundamentals" element={<LazyLoadView><FullFundamentalsView lib={librarian} /></LazyLoadView>} />
                 <Route path="/sector-flow" element={<LazyLoadView><SectorFlowView lib={librarian} /></LazyLoadView>} />
                 <Route path="/reversion-engine" element={<LazyLoadView><ReversionEngineView lib={librarian} /></LazyLoadView>} />
-                <Route path="/ghost-simulator" element={<LazyLoadView><GhostSimulatorView lib={librarian} /></LazyLoadView>} />
+                <Route path="/ghost-simulator" element={<Navigate to="/trade-replay" replace />} />
                 <Route path="/multibagger-matrix" element={<LazyLoadView><MultibaggerMatrixView lib={librarian} /></LazyLoadView>} />
                 <Route path="/value-ranker" element={<LazyLoadView><ValueRankerView lib={librarian} /></LazyLoadView>} />
                 <Route path="/darvas-box-pro" element={<LazyLoadView><DarvasBoxProScannerView lib={librarian} /></LazyLoadView>} />
@@ -378,7 +390,7 @@ export default function App() {
                 <Route path="/fund-traction-report" element={<LazyLoadView><FundTractionReportView /></LazyLoadView>} />
 
                 {/* Fallback */}
-                <Route path="*" element={<Navigate to="/mission-control" replace />} />
+                <Route path="*" element={<Navigate to="/home" replace />} />
               </Routes>
           </div>
         </div>
@@ -390,7 +402,7 @@ export default function App() {
               <span className={`${accent.text400} font-bold`}>DB: </span>
               {isConnected ? 
                 <span className="text-white">Connected (Core)</span> : 
-                <span className="text-red-400">Degraded (Demo)</span>
+                <span className="text-red-400">Disconnected</span>
               }
               <span className="text-[#888]"> ({dbSize})</span>
             </div>
