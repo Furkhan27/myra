@@ -97,7 +97,7 @@ def advance(p,lookup,source,days):
         p.update(status="open",entry_date=first,entry=buy,entry_raw=bar[0],source=source,
                  stop=stop,target=target,qty=qty,cost=qty*unit,note=None)
     anchor=q.candle(lookup.get(p["entry_date"]))
-    if p["source"]!=source or anchor is None or abs(anchor[0]-p["entry_raw"])>max(.0001,abs(p["entry_raw"])*1e-6):
+    if p["entry_date"] not in days or p["source"]!=source or anchor is None or abs(anchor[0]-p["entry_raw"])>max(.0001,abs(p["entry_raw"])*1e-6):
         p["note"]="Price source or entry history changed; automatic simulation paused."
         return p
     p["note"]=None

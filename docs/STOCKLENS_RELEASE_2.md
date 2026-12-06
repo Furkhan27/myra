@@ -15,3 +15,5 @@ Current local launcher remains loopback-only. Release 4 needs authenticated HTTP
 
 ## Testing
 Run Test_StockLens.bat. Normal startup refreshes benchmark and market data. Trade planner: run Time Machine for a known stock, check separate samples and missing-data diagnostics; run portfolio backtest; queue one paper entry and confirm reserved cash, then cancel it. Actual fill requires a future completed session. Cloud setup can be tested separately after obtaining a provider key; no key needed for quantitative tools. CI cannot validate live providers or real trading performance.
+
+The focused frontend exposes cloud AI only; legacy local AI API remains for compatibility. Launcher removes STOCKLENS_AI_* variables from the frontend process environment. A synthetic SQLite test exercises single-stock and cash portfolio results through the exact Release 1 signal gates. The latest CI outcome must be checked before local validation.

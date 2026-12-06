@@ -286,6 +286,9 @@ def cloud_status():
 def cloud_generate(payload: dict):
     import re
     from myra_app.cloud_research import generate
+    import os
+    if not os.getenv("MYRA_LOCAL_TOKEN"):
+        raise HTTPException(status_code=403,detail="Use the protected StockLens launcher for cloud research.")
     ticker=str(payload.get("ticker","")).upper()
     if not re.fullmatch(r"[A-Z0-9&_-]{1,40}\.(NS|BO)",ticker):
         raise HTTPException(status_code=422,detail="Use one public NSE or BSE ticker.")

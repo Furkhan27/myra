@@ -39,10 +39,12 @@ def main():
     backend=subprocess.Popen([sys.executable,"-m","uvicorn","myra_web.myra_fastapi_server:app",
                               "--host","127.0.0.1","--port","8000","--no-access-log"],
                               cwd=ROOT,env=env,creationflags=subprocess.CREATE_NEW_CONSOLE)
+    # Cloud credentials belong to the backend process, never the Vite environment.
+    frontend_env={k:v for k,v in env.items() if not k.upper().startswith('STOCKLENS_AI_')}
     try:
         frontend=subprocess.Popen([os.environ.get("COMSPEC","cmd.exe"),"/d","/c",
             "pnpm.cmd exec vite --config vite.delivery.config.ts --host 127.0.0.1 --port 3000 --strictPort"],
-            cwd=ROOT/"myra_web",env=env,creationflags=subprocess.CREATE_NEW_CONSOLE)
+            cwd=ROOT/"myra_web",env=frontend_env,creationflags=subprocess.CREATE_NEW_CONSOLE)
     except Exception:
         backend.terminate()
         raise
