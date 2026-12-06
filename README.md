@@ -1,3 +1,9 @@
+# StockLens — Personal Investment Research
+
+StockLens is this fork's focused daily investment workspace, built on the original MYRA project. Use `Start_StockLens.bat` and `Test_StockLens.bat` on Windows. See [named watchlists and the new branding](docs/STOCKLENS_WATCHLISTS.md) and [daily workspace guide](docs/DAILY_WORKSPACE.md). The original upstream documentation and attribution follow below; legacy internal names remain for compatibility.
+
+---
+
 # MYRA — Personal NSE Stock Screening & Analysis Platform
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://python.org)

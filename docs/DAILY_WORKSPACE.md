@@ -1,9 +1,9 @@
-# MYRA daily workspace
+# StockLens daily workspace
 
 The default frontend is replaced by a lightweight, responsive light-themed workspace.
 Legacy scanner source is preserved but not loaded by the default interface.
 
-1. Launch with Start_MYRA.bat (or --offline for isolated testing).
+1. Launch with Start_StockLens.bat (or --offline for isolated testing).
 2. Today or Watchlist > Add stocks > paste symbols separated by commas or newlines.
    Example: RELIANCE, TCS, NSE:INFY, BSE:500325. Use exact symbols/codes, not company names.
 3. Enable monitoring to prioritize public watchlist symbols and retrieve cached news.
@@ -24,7 +24,9 @@ Research thresholds are provisional and not calibrated to make a profit. No veri
 earnings-calendar or regulatory disclosure feed, no independent notification when the
 laptop is off, no direct Groww watchlist sync and no actual order execution.
 
-Test_MYRA.bat runs focused offline checks and a build. Full live testing requires
+Test_StockLens.bat runs focused offline checks and a build. Full live testing requires
 provider access and local data; do not assume implementation equals verified readiness.
 
 Branch CI is configured in .github/workflows/delivery-validation.yml for Windows focused tests and protected frontend build, plus the repository's complete pytest suite using synthetic fixtures. It requires GitHub Actions to be enabled on the fork and does not verify live market providers or the user's laptop. Today and Watchlist refresh their local view every five minutes; saved plans add their ticker to the watchlist automatically.
+
+Named lists: see [StockLens watchlists](STOCKLENS_WATCHLISTS.md).

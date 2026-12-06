@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, useRef, type ReactNode } from 'react';
 import { Link, NavLink, Route, Routes, Navigate, useLocation } from 'react-router-dom';
 import { LayoutDashboard, List, Search, ChartNoAxesCombined, Wallet, Settings, ArrowUpRight, RefreshCw, Plus, X, ShieldCheck, ChevronRight } from 'lucide-react';
 import { API_BASE } from './config';
@@ -22,8 +22,10 @@ const message=(e:unknown)=>e instanceof Error?e.message:String(e);
 function useLoad(path:string, pollMs=0){
   const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
   const [version,setVersion]=useState(0);
+  const lastPath=useRef(path);
   useEffect(()=>{
-    const c=new AbortController();setLoading(true);setError('');setData(null);
+    const c=new AbortController();setLoading(true);setError('');
+    if(lastPath.current!==path){setData(null);lastPath.current=path;}
     api(path,{signal:c.signal}).then(d=>{if(!c.signal.aborted)setData(d)}).catch(e=>{if(!c.signal.aborted)setError(message(e))}).finally(()=>{if(!c.signal.aborted)setLoading(false)});
     return ()=>c.abort();
   },[path,version]);
@@ -58,7 +60,7 @@ function WatchEditor({done,monitoring,worker,groupId,groupName}:{done:()=>void,m
   const [open,setOpen]=useState(false),[text,setText]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState('');
   async function save(){
     setBusy(true);setError('');setResult('');
-    try{const d=await post('watchlist',{text,group_id:groupId});setResult(d.added+' added'+(d.rejected.length?' · Invalid: '+d.rejected.join(', '):''));if(!d.rejected.length)setText('');done();}
+    try{const d=await post('watchlist',{text,group_id:groupId});setResult(d.added+' added'+(d.rejected.length?' · Invalid: '+d.rejected.join(', '):''));setText(d.rejected.join('\n'));done();}
     catch(e){setError(message(e))}finally{setBusy(false)}
   }
   async function toggle(){
@@ -83,6 +85,7 @@ function WatchPage({today=false}:{today?:boolean}){
   const [busy,setBusy]=useState(false);
   const groups:Data[]=data?.groups||[];
   const active=groups.find(g=>g.id===selectedGroup);
+  useEffect(()=>{if(data&&!loading&&selectedGroup!=='all'&&!groups.some(g=>g.id===selectedGroup))setSelectedGroup('default')},[data,loading,selectedGroup]);
   const allRows:Data[]=data?.rows||[];
   const rows= today||selectedGroup==='all'?allRows:allRows.filter(r=>r.group_ids?.includes(selectedGroup));
   const importGroup= today||selectedGroup==='all'?'default':selectedGroup;
@@ -164,7 +167,7 @@ function Stock(){
   useEffect(()=>{setInput(initial);setSelected(initial);setAnalysis('');setNotice('')},[initial]);
   async function action(kind:string){
     setBusy(true);setError('');setNotice('');
-    try{if(kind==='add'){const d=await post('watchlist',{text:selected,group_id:addGroup});setNotice(d.added?'Added to watchlist.':'Already tracked.');watch.refresh()}
+    try{if(kind==='add'){const d=await post('watchlist',{text:selected,group_id:addGroup});setNotice(d.rejected.length?'Invalid symbol.':d.added?'Added to selected watchlist.':'Already in selected watchlist.');watch.refresh()}
     else if(kind==='evidence'){await post('company-evidence',{ticker:selected});refresh();setNotice('Provider response retrieved. Check coverage below.')}
     else{const d=await post('local-ai',{ticker:selected,model});setAnalysis(d.analysis)}}
     catch(e){setError(message(e))}finally{setBusy(false)}
