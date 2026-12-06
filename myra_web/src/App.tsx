@@ -32,6 +32,7 @@ import { SavedWorkspaces } from './components/SavedWorkspaces';
 import ScannerPresetsPanel from './components/ScannerPresetsPanel';
 import Navbar from './components/Navbar';
 import DeliveryResearch from './views/DeliveryResearch';
+import StockResearch from './views/StockResearch';
 import { LiveRegion } from './components/LiveRegion';
 const MLLabView = lazy(() => import('./views/MLLabView'));
 const LaunchpadScannerView = lazy(() => import('./views/LaunchpadScanner'));
@@ -114,6 +115,7 @@ const PRIMARY_TABS = [
   { id: 'Home', path: '/home', icon: '⌂', category: 'dashboard' },
   { id: 'Swing', path: '/swing', icon: '↗', category: 'dashboard' },
   { id: 'Long-term', path: '/quality', icon: '◈', category: 'dashboard' },
+  { id: 'Stock research', path: '/stock-research', icon: '⌕', category: 'dashboard' },
   { id: 'Research & Risk', path: '/trade-replay', icon: '◇', category: 'dashboard' },
   ...TABS.filter(t => ['/portfolio','/chart','/fundamentals','/deep-fundamentals','/trigger','/super-breakout','/darvas-box-pro','/multibagger-pro-scanner','/price-delivery-divergence','/data-sync','/sector-flow'].includes(t.path)),
 ];
@@ -301,7 +303,7 @@ export default function App() {
             </div>
           ))}
 
-          {schedulerUnhealthy && (
+          {schedulerUnhealthy && !["/home","/swing","/quality","/stock-research","/trade-replay"].includes(location.pathname) && (
             <div
               role="alert"
               data-testid="scheduler-degraded-banner"
@@ -325,6 +327,7 @@ export default function App() {
           <div className="flex-1 min-h-0">
             <Routes>
                 <Route path="/home" element={<DeliveryResearch mode="home" />} />
+                <Route path="/stock-research" element={<StockResearch key={location.search} />} />
                 <Route path="/swing" element={<DeliveryResearch mode="swing" />} />
                 <Route path="/quality" element={<DeliveryResearch mode="quality" />} />
                 <Route path="/trade-replay" element={<DeliveryResearch mode="replay" />} />
@@ -408,7 +411,7 @@ export default function App() {
             </div>
             <div className="text-[#888]">|</div>
             <div className="flex items-center gap-2">
-              <span className="text-white font-bold">Data last synced: </span>
+              <span className="text-white font-bold">Legacy pipeline last synced: </span>
               <span className="text-cyan-400">{(() => {
                 if (!toolsStatus) return 'N/A';
                 const dates = Object.values(toolsStatus as Record<string, string>)

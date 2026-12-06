@@ -399,7 +399,7 @@ async def get_portfolio():
 
         industry_data = get_cached_industries(symbols)
         missing = [s for s in symbols if s not in industry_data]
-        if missing:
+        if missing and not os.getenv("MYRA_LOCAL_TOKEN"):
             logger.info(
                 f"Fetching industry data for {len(missing)} symbols from yfinance"
             )
