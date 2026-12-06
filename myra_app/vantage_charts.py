@@ -1,0 +1,58 @@
+"""Read-only daily candles and isolated, optional intraday display cache."""
+from datetime import timedelta
+from threading import Lock
+from time import monotonic
+from myra_app import delivery_intelligence as intel,delivery_market as market,delivery_research as core
+from myra_app.vantage_progress import report
+
+_cache={}
+_lock=Lock()
+
+def candle(date,values):
+    o,h,l,c=(core.positive(x) for x in values[:4])
+    if None in (o,h,l,c) or h<max(o,c,l) or l>min(o,c):
+        return None
+    v=core.finite(values[4])
+    return {"date":str(date),"open":o,"high":h,"low":l,"close":c,
+            "volume":v if v is not None and v>=0 else None}
+
+def daily(ticker,db=core.DB):
+    rows,source=intel.bars_for(ticker,db,1260)
+    result=[r for row in rows if (r:=candle(row[0],row[1:6])) is not None]
+    return {"history":result,"source":source,"interval":"1d",
+            "note":"Stored daily OHLC; prices may be split-adjusted. One price series, no provider splicing."}
+
+def intraday(ticker):
+    # Only called on explicit 1D selection. Never used by signals/backtests.
+    with _lock:
+        cached=_cache.get(ticker)
+        if cached and monotonic()-cached[0]<300:return cached[1]
+    import yfinance as yf
+    report(10,"Requesting 5-minute prices","Waiting for the public provider")
+    try:
+        frame=yf.Ticker(market.provider_ticker(ticker)).history(period="5d",interval="5m",auto_adjust=False,actions=False,timeout=20)
+    except Exception as exc:
+        raise ValueError("Intraday provider unavailable; use daily ranges.") from exc
+    report(75,"Validating intraday candles")
+    rows=[]
+    now=market.now()
+    for stamp,row in frame.iterrows():
+        if getattr(stamp,"tzinfo",None) is None:
+            # Do not guess an unknown source timezone.
+            continue
+        stamp=stamp.tz_convert("Asia/Kolkata")
+        if stamp.to_pydatetime()+timedelta(minutes=5)>now or not (9*60+15<=stamp.hour*60+stamp.minute<15*60+30):
+            continue
+        r=candle(stamp.isoformat(),[row.get(k) for k in ("Open","High","Low","Close","Volume")])
+        if r:rows.append(r)
+    if not rows:
+        raise ValueError("No usable completed 5-minute candles returned for this security.")
+    latest=max(r["date"][:10] for r in rows)
+    rows=sorted({r["date"]:r for r in rows if r["date"][:10]==latest}.values(),key=lambda r:r["date"])
+    result={"history":rows,"source":"Yahoo Finance · 5-minute","interval":"5m","session":latest,
+            "note":"Latest available session, IST. Delayed or incomplete provider data; not a live quote. Chart-only."}
+    with _lock:
+        _cache[ticker]=(monotonic(),result)
+        if len(_cache)>64:
+            del _cache[min(_cache,key=lambda k:_cache[k][0])]
+    return result

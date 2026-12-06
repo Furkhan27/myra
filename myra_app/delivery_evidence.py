@@ -1,5 +1,6 @@
 """Explicit public-company evidence refresh; no portfolio or broker access."""
 import json
+from myra_app.vantage_progress import report
 import re
 from contextlib import closing
 from datetime import datetime, timezone
@@ -93,24 +94,28 @@ def refresh(ticker,db=DB):
     errors={}
     output={"ticker":ticker,"provider":"Yahoo Finance (unverified secondary source)",
             "schema_version":2,"currency":None,"statements":{},"quarterly_statements":{},"news":[],"errors":errors,"events":{}}
+    report(5,"Fetching company currency")
     try:
         info=obj.info
         output["currency"]=info.get("financialCurrency")
     except Exception as exc:
         errors["currency"]=str(exc)[:200]
-    for kind,getter in (("income",obj.get_income_stmt),("balance",obj.get_balance_sheet),
-                        ("cash_flow",obj.get_cash_flow)):
+    for j,(kind,getter) in enumerate((("income",obj.get_income_stmt),("balance",obj.get_balance_sheet),
+                        ("cash_flow",obj.get_cash_flow))):
+        report((10 if not output["quarterly_statements"] and len(output["statements"])<3 else 45)+j*10,"Fetching financial statements",kind)
         try:
             output["statements"][kind]=statement_rows(getter(freq="yearly"),kind)
         except Exception as exc:
             errors[kind]=str(exc)[:200]
             output["statements"][kind]=[]
-    for kind,getter in (("income",obj.get_income_stmt),("balance",obj.get_balance_sheet),("cash_flow",obj.get_cash_flow)):
+    for j,(kind,getter) in enumerate((("income",obj.get_income_stmt),("balance",obj.get_balance_sheet),("cash_flow",obj.get_cash_flow))):
+        report((10 if not output["quarterly_statements"] and len(output["statements"])<3 else 45)+j*10,"Fetching financial statements",kind)
         try:
             output["quarterly_statements"][kind]=statement_rows(getter(freq="quarterly"),kind)
         except Exception as exc:
             errors["quarterly_"+kind]=str(exc)[:200]
             output["quarterly_statements"][kind]=[]
+    report(75,"Fetching corporate actions")
     try:
         actions=obj.actions
         records=[]
@@ -123,6 +128,7 @@ def refresh(ticker,db=DB):
         output["events"]["corporate_actions"]=records
     except Exception as exc:
         errors["corporate_actions"]=str(exc)[:200]
+    report(82,"Fetching earnings calendar")
     try:
         cal=obj.calendar or {}
         if isinstance(cal,dict):
@@ -132,6 +138,7 @@ def refresh(ticker,db=DB):
             output["events"]["estimated_earnings_dates"]=[str(x)[:10] for x in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}",str(x)[:10])]
     except Exception as exc:
         errors["earnings_calendar"]=str(exc)[:200]
+    report(90,"Fetching headlines")
     try:
         output["news"]=safe_news(obj.news or [])
     except Exception as exc:
@@ -142,6 +149,7 @@ def refresh(ticker,db=DB):
         previous=read_cached(ticker,db)
         if previous:
             raise ValueError("No usable financial statements returned; previous evidence retained.")
+    report(97,"Saving public evidence")
     stamp=market.now().isoformat()
     with closing(market.connect(db)) as conn:
         init(conn)

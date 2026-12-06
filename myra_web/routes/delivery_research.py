@@ -1,5 +1,6 @@
 """Local research, watchlist and planning API with explicit provider refresh."""
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Header
+from myra_app.vantage_progress import track,report
 
 from myra_app import delivery_research as research
 from myra_app import delivery_market as market
@@ -18,15 +19,17 @@ def status():
 
 
 @router.get("/swing")
-def swing():
+def swing(x_vantage_progress: str|None=Header(None)):
     from myra_app.release1_engine import swing_screen
-    return swing_screen()
+    with track(x_vantage_progress,"Weekly swing discovery"):
+        return swing_screen()
 
 
 @router.get("/quality")
-def quality():
+def quality(x_vantage_progress: str|None=Header(None)):
     from myra_app.release1_engine import quality_screen
-    return quality_screen()
+    with track(x_vantage_progress,"Long-term discovery"):
+        return quality_screen()
 
 
 @router.get("/replay")
@@ -91,11 +94,12 @@ def local_ai(payload: dict):
 
 
 @router.post("/company-evidence")
-def company_evidence(payload: dict):
+def company_evidence(payload: dict,x_vantage_progress: str|None=Header(None)):
     from myra_app.delivery_evidence import refresh
     ticker=str(payload.get("ticker","")).strip().upper()
     try:
-        return refresh(ticker)
+        with track(x_vantage_progress,"Fetching financials and news"):
+            return refresh(ticker)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
@@ -213,16 +217,17 @@ def security_search(q: str = Query(min_length=2,max_length=80)):
 
 @router.get("/quant/replay")
 def quant_replay(ticker: str = Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),
-                 horizon: int=5,stop_pct: float=3,target_pct: float=6,fee_pct: float=.2,slippage_pct: float=.1):
+                 horizon: int=5,stop_pct: float=3,target_pct: float=6,fee_pct: float=.2,slippage_pct: float=.1,x_vantage_progress: str|None=Header(None)):
     from myra_app.quant_engine import replay
     try:
-        return replay(ticker.upper(),horizon,stop_pct,target_pct,fee_pct,slippage_pct)
+        with track(x_vantage_progress,"Time Machine"):
+            return replay(ticker.upper(),horizon,stop_pct,target_pct,fee_pct,slippage_pct)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
 
 @router.post("/quant/portfolio")
-def quant_portfolio(payload: dict):
+def quant_portfolio(payload: dict,x_vantage_progress: str|None=Header(None)):
     from myra_app.quant_engine import portfolio
     from myra_app.quant_rules import finite
     from myra_app.quant_engine import PORTFOLIO_LOCK
@@ -237,7 +242,8 @@ def quant_portfolio(payload: dict):
     if not PORTFOLIO_LOCK.acquire(blocking=False):
         raise HTTPException(status_code=409,detail="A portfolio test is already running.")
     try:
-        return portfolio(**args)
+        with track(x_vantage_progress,"Portfolio backtest"):
+            return portfolio(**args)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
     finally:
@@ -283,7 +289,7 @@ def cloud_status():
 
 
 @router.post("/cloud-ai")
-def cloud_generate(payload: dict):
+def cloud_generate(payload: dict,x_vantage_progress: str|None=Header(None)):
     import re
     from myra_app.cloud_research import generate
     import os
@@ -295,16 +301,18 @@ def cloud_generate(payload: dict):
     if payload.get("consent") is not True:
         raise HTTPException(status_code=422,detail="Explicit external research consent required.")
     try:
-        return generate(ticker,mode=payload.get("mode","quick"))
+        with track(x_vantage_progress,"Cloud research"):
+            return generate(ticker,mode=payload.get("mode","quick"))
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
 
 @router.get("/quant/walk-forward")
-def quant_walk_forward(ticker: str=Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),fee_pct: float=.2,slippage_pct: float=.1):
+def quant_walk_forward(ticker: str=Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),fee_pct: float=.2,slippage_pct: float=.1,x_vantage_progress: str|None=Header(None)):
     from myra_app.quant_engine import walk_forward
     try:
-        return walk_forward(ticker.upper(),fee_pct,slippage_pct)
+        with track(x_vantage_progress,"Walk-forward validation"):
+            return walk_forward(ticker.upper(),fee_pct,slippage_pct)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
@@ -317,3 +325,21 @@ def paper_exit(ident: str):
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
     return {"status":"queued"}
+
+
+@router.get("/progress/{ident}")
+async def request_progress(ident: str):
+    from myra_app.vantage_progress import status
+    return status(ident) or {"state":"waiting","percent":None,"stage":"Waiting for server"}
+
+@router.get("/chart")
+def chart(ticker: str=Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),
+          interval: str="1d",x_vantage_progress: str|None=Header(None)):
+    from myra_app.vantage_charts import daily,intraday
+    if interval not in ("1d","5m"):
+        raise HTTPException(status_code=422,detail="Use daily or 5-minute candles.")
+    try:
+        with track(x_vantage_progress,"Loading chart"):
+            return daily(ticker.upper()) if interval=="1d" else intraday(ticker.upper())
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc

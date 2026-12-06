@@ -1,5 +1,6 @@
 """Shared Release 1 market context for Discover and watchlists."""
 from collections import defaultdict
+from myra_app.vantage_progress import report
 from statistics import median
 from contextlib import closing
 
@@ -64,7 +65,8 @@ def swing_screen(db=DB):
     evaluated=0
     with closing(core.ro("myra_technical.db",db)) as tech,closing(core.ro("myra_valuation.db",db)) as val,closing(market.connect(db)) as cache:
         ctx=context(tech,val,cache,db)
-        for item in items:
+        for j,item in enumerate(items):
+            report(10+int(87*j/max(1,len(items))),"Screening securities",f"{j}/{len(items)} checked")
             ticker=item["ticker"]
             bars,source=intel.bars_for(ticker,db,65,(tech,cache))
             if not bars or bars[-1][0]!=ctx[0]:
@@ -93,7 +95,8 @@ def quality_screen(db=DB):
         from myra_app.delivery_watchlist import sector_medians
         val.row_factory=sqlite3.Row
         peers=sector_medians(val,cache)
-        for item in items:
+        for j,item in enumerate(items):
+            report(10+int(87*j/max(1,len(items))),"Screening securities",f"{j}/{len(items)} checked")
             ticker=item["ticker"]
             f=intel.fundamentals_for(ticker,db,(val,cache))
             base=assess(None,f,None,None,market.now(),peers.get(f.get("sector")))["long_status"]

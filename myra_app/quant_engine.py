@@ -2,6 +2,7 @@
 from contextlib import closing
 from collections import defaultdict
 from threading import Lock
+from myra_app.vantage_progress import report
 from myra_app import delivery_research as core, delivery_market as market
 from myra_app import delivery_intelligence as intel, release1_data as data
 from myra_app.market_intelligence_rules import swing_context
@@ -61,8 +62,11 @@ def replay(ticker,horizon=5,stop=3,target=6,fee=.2,slippage=.1,db=DB):
     # Only use overlap of price and benchmark range; keep pre-range warmup.
     idx={d:v for d,v in idx.items() if rows[0][0]<=d<=rows[-1][0]}
     days,cut=split_sessions(idx)
+    report(15,"Testing earlier sample")
     first,m1=sample(rows,idx,days,0,cut,horizon,stop,target,fee,slippage)
+    report(55,"Testing historical holdout")
     later,m2=sample(rows,idx,days,cut,len(days),horizon,stop,target,fee,slippage)
+    report(90,"Summarizing outcomes")
     return {"ticker":ticker,"version":q.VERSION,"source":source,"first_date":days[0],"last_date":days[-1],
             "split_date":days[cut],"earlier":q.stats(first),"holdout":q.stats(later),
             "windows":len(first)+len(later),"counts":q.stats(first+later)["counts"],
@@ -80,7 +84,8 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
         days,cut=split_sessions(idx)
         candidates=defaultdict(list); bars={}; sources=defaultdict(int)
         universe=core.universe(db)
-        for s in universe:
+        for j,s in enumerate(universe):
+            report(5+int(65*j/max(1,len(universe))),"Screening historical securities",f"{j}/{len(universe)} checked")
             t=s+".NS"
             rows,source=history(t,tech,cache,db)
             if len(rows)<65:continue
@@ -92,6 +97,7 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
                     candidates[d].append((score,t))
     cash=capital; positions={}; trades=[]; curve=[]; peak=capital; dd=0; skipped=0
     for i in range(cut+1,len(days)):
+        report(70+int(27*(i-cut-1)/max(1,len(days)-cut-1)),"Simulating cash portfolio",f"{i-cut}/{len(days)-cut-1} sessions")
         d,prior=days[i],days[i-1]
         # Entries before any same-day exits, so cash is never reused intraday.
         if i+horizon<=len(days):
@@ -153,7 +159,9 @@ def walk_forward(ticker,fee=.2,slippage=.1,db=DB):
 def walk_windows(rows,idx,days,source,fee,slippage):
     """Rolling 252-session selection, nonoverlapping 63-session forward tests."""
     folds=[]; combined=[]
-    for start in range(252,len(days)-62,63):
+    starts=list(range(252,len(days)-62,63))
+    for j,start in enumerate(starts):
+        report(5+int(90*j/max(1,len(starts))),"Walk-forward validation",f"Window {j+1}/{len(starts)}")
         train_start=start-252
         choices=[]
         for horizon,stop,target in WALK_GRID:

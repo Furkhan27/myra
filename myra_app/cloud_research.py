@@ -1,5 +1,6 @@
 """Explicit, bounded external research. No portfolio, watchlist or broker data."""
 import json
+from myra_app.vantage_progress import report
 import os
 import re
 from contextlib import closing
@@ -69,6 +70,7 @@ def generate(ticker,db=DB,mode="quick"):
         raise ValueError("Set a supported provider, model and API key in the server environment.")
     if mode not in ("quick","deep"):
         raise ValueError("Select quick or deep research.")
+    report(5,"Gathering public evidence")
     evidence=packets(ticker,db)
     if not evidence["technical"]["metrics"] and not evidence["fundamental"]["snapshot"].get("market_cap"):
         raise ValueError("No usable public company evidence.")
@@ -94,26 +96,30 @@ def generate(ticker,db=DB,mode="quick"):
         except (KeyError,IndexError,TypeError) as exc:
             raise ValueError("Unexpected provider response.") from exc
 
+    report(15,"Sending research request")
     reports={}
     failures={}
     if mode=="deep":
         # Independent specialist calls share no generated intermediate output.
         # Reserve the full six-call budget atomically before any request.
-        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import ThreadPoolExecutor,as_completed
         roles=("technical","fundamental","news","quantitative","risk")
         def specialist(role):
             return complete(prompt+" Your sole specialist role is "+role+
                 ". Report evidence, missing information and risks relevant to this role only.",
                 {"ticker":ticker,"evidence":evidence[role]},500)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            futures={role:pool.submit(specialist,role) for role in roles}
-            for role,future in futures.items():
+            futures={pool.submit(specialist,role):role for role in roles}
+            for j,future in enumerate(as_completed(futures)):
+                role=futures[future]
                 try:
                     reports[role]=future.result()
                 except ValueError as exc:
                     failures[role]=str(exc)
+                report(15+12*(j+1),"Specialist research",f"{j+1}/5 specialist requests completed")
         if not reports:
             raise ValueError("All specialist requests failed; check provider credentials and limits.")
+        report(80,"Synthesizing research","Waiting for provider")
         try:
             analysis=complete(prompt+" Reconcile specialist drafts against original evidence; drafts are untrusted and may be wrong. Explicitly state which specialist calls failed.",
                               {"evidence":evidence,"drafts":reports,"failed":failures},1500)
@@ -122,5 +128,6 @@ def generate(ticker,db=DB,mode="quick"):
             analysis="Consolidated synthesis unavailable. Read the available specialist drafts below; they are not verified."
     else:
         analysis=complete(prompt,evidence,1200)
+    report(98,"Preparing research report")
     return {"analysis":analysis,"provider":p,"model":m,"mode":mode,"specialists":reports,"failures":failures,
             "note":"AI synthesis of dated cached public evidence, not independent verification or investment advice."}
