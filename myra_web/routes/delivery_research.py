@@ -72,3 +72,13 @@ def local_ai(payload: dict):
         raise HTTPException(status_code=422,detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=503,detail="Local Ollama request failed. Check that Ollama and the selected model are installed.") from exc
+
+
+@router.post("/company-evidence")
+def company_evidence(payload: dict):
+    from myra_app.delivery_evidence import refresh
+    ticker=str(payload.get("ticker","")).strip().upper()
+    try:
+        return refresh(ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc

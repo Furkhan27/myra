@@ -18,11 +18,14 @@ No real-time feed, broker, leverage, intraday, F&O or order execution.
 
 Swing and long-term screens have provisional stricter rules. Stock research
 uses local data and optionally sends only public stock evidence to a local
-Ollama model selected by the user. No cloud AI fallback, news feed or formal
-multi-agent system yet. Financial snapshots are not audited statements.
+Ollama model selected by the user. No cloud AI fallback or formal multi-agent system yet. Public news and
+annual income, balance sheet, cash flow evidence may be fetched on demand;
+provider dates, currency, sources and missing fields are disclosed. Financial
+snapshots and annual statements are not independently audited by MYRA.
 Historical replay is next-open, setup-conditioned, non-overlapping per
-symbol; bootstrap means only when at least 20 windows. Not a validated
-Monte Carlo path forecast or point-in-time portfolio backtest.
+symbol; bootstrap means and 10,000 empirical path-outcome resamples only
+when at least 20 windows. Not a calibrated Monte Carlo path forecast or
+point-in-time portfolio backtest.
 
 Security: proxy token is not sent to frontend JS; direct backend access is
 blocked during protected launch. Cross-site origin and host restrictions

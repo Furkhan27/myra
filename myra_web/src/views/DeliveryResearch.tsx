@@ -141,6 +141,7 @@ export default function DeliveryResearch({ mode }: { mode: Mode }) {
       <p className="text-sm text-gray-400">{format(data.windows)} valid windows · {format(data.first_date)} to {format(data.last_date)}</p>
       <div className="grid grid-cols-3 gap-3 mt-3">{Object.entries((data.counts||{}) as RecordData).map(([k,v])=><div key={k} className="bg-black/20 p-3 rounded-lg"><p className="text-gray-400">{k}</p><p className="text-xl">{format(v)} {Number(data.windows)>=20?`(${format(Number(v)/Number(data.windows)*100)}%)`:''}</p></div>)}</div>
       {data.mean_net_return_pct!=null && <p className="mt-4">Mean net return: {format(data.mean_net_return_pct)}% · Worst: {format(data.worst_net_return_pct)}% · Bootstrap mean interval: {format(data.bootstrap_mean_95_pct)}</p>}
+      {data.resampled_scenarios!=null && <div className="mt-3 border-t border-white/10 pt-3 text-sm"><h3 className="font-semibold">10,000 empirical scenario resamples</h3><p>Outcome counts: {JSON.stringify(data.scenario_counts)} · net return 5th / median / 95th percentiles: {format(data.resampled_net_return_pctiles)}%</p><p className="text-xs text-gray-400">Resampling existing matched historical paths adds no independent observations and is not a future probability model.</p></div>}
       {data.warning!=null && <p className="text-amber-300 text-sm mt-2">{format(data.warning)}</p>}
       <p className="text-xs text-gray-400 mt-2">{format(data.method)}</p>
     </div>}
