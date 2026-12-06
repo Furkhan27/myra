@@ -21,6 +21,12 @@ rem This token is for the build-time config check only. Launch generates its own
 set MYRA_LOCAL_TOKEN=local-build-check
 call pnpm.cmd exec vite build --config vite.delivery.config.ts
 set "BUILD_RESULT=%ERRORLEVEL%"
+if not "%BUILD_RESULT%"=="0" (
+  popd
+  exit /b %BUILD_RESULT%
+)
+call pnpm.cmd test
+set "BUILD_RESULT=%ERRORLEVEL%"
 popd
 if not "%BUILD_RESULT%"=="0" exit /b %BUILD_RESULT%
 echo Focused offline checks and frontend build passed. Live provider validation remains.

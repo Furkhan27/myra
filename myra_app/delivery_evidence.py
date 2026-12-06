@@ -102,7 +102,7 @@ def refresh(ticker,db=DB):
         errors["currency"]=str(exc)[:200]
     for j,(kind,getter) in enumerate((("income",obj.get_income_stmt),("balance",obj.get_balance_sheet),
                         ("cash_flow",obj.get_cash_flow))):
-        report((10 if not output["quarterly_statements"] and len(output["statements"])<3 else 45)+j*10,"Fetching financial statements",kind)
+        report(45+j*10,"Fetching quarterly financial statements",kind)
         try:
             output["statements"][kind]=statement_rows(getter(freq="yearly"),kind)
         except Exception as exc:

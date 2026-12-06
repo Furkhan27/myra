@@ -1,3 +1,4 @@
+from myra_app.vantage_progress import report
 """Local watchlist and daily public-company research.
 
 Watchlist symbols are sent individually to the public provider only after
@@ -113,11 +114,13 @@ def dashboard(db=DB,expected=None):
         symbols=tickers(cache)
         memberships=store.members(cache)
         lists=store.groups(cache)
+        report(5,"Preparing market context")
         medians=sector_medians(val,cache)
         from myra_app import release1_engine as r1
         ctx=r1.context(tech,val,cache,db)
         ctx=(expected,ctx[1],ctx[2])
-        for ticker in symbols:
+        for j,ticker in enumerate(symbols):
+            report(20+int(77*j/max(1,len(symbols))),"Reviewing watchlists",f"{j}/{len(symbols)} securities checked")
             bars,source=intel.bars_for(ticker,db,65,(tech,cache))
             technical=intel.metrics(bars)
             f=intel.fundamentals_for(ticker,db,(val,cache))

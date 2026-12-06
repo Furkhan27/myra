@@ -28,7 +28,7 @@ def report(percent,stage,detail=""):
 
 @contextmanager
 def track(key,stage):
-    if not key or not re.fullmatch(r"[a-f0-9-]{36}",key):
+    if not isinstance(key,str) or not re.fullmatch(r"[a-f0-9-]{36}",key):
         yield
         return
     with _lock:

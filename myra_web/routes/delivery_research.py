@@ -111,9 +111,10 @@ def portfolio():
 
 
 @router.get("/watchlist")
-def watchlist():
+def watchlist(x_vantage_progress: str|None=Header(None)):
     from myra_app.delivery_watchlist import dashboard
-    return dashboard()
+    with track(x_vantage_progress,"Reviewing watchlists"):
+        return dashboard()
 
 
 @router.post("/watchlist")

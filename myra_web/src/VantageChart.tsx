@@ -10,25 +10,26 @@ const days:Record<string,number>={'1W':7,'1M':31,'3M':92,'6M':183,'1Y':365};
 const fmtDate=(s:string,minute=false)=>minute?s.slice(11,16)+' IST':s.slice(0,10);
 export function VantageChart({history=[],ticker,equity=false,source}: {history?:Bar[];ticker?:string;equity?:boolean;source?:string}){
   const [range,setRange]=useState(equity?'ALL':'3M'),[mode,setMode]=useState<'line'|'candles'>('line'),[hover,setHover]=useState<number|null>(null);
-  const [daily,setDaily]=useState<Feed|null>(null),[minute,setMinute]=useState<Feed|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);
+  const [daily,setDaily]=useState<Feed|null>(null),[minute,setMinute]=useState<Feed|null>(null),[dailyError,setDailyError]=useState(''),[minuteError,setMinuteError]=useState(''),[dailyLoading,setDailyLoading]=useState(false),[minuteLoading,setMinuteLoading]=useState(false);
   const grad=useId().replace(/:/g,'');
-  useEffect(()=>{setDaily(null);setMinute(null);setRange('3M');setHover(null);setError('')},[ticker]);
+  useEffect(()=>{setDaily(null);setMinute(null);setRange(equity?'ALL':'3M');setHover(null);setDailyError('');setMinuteError('')},[ticker,equity]);
   useEffect(()=>{
     if(!ticker)return;
     const c=new AbortController();
-    setLoading(true);
-    api('chart?ticker='+encodeURIComponent(ticker),{signal:c.signal}).then(d=>{if(!c.signal.aborted){setDaily(d);setError('')}}).catch(e=>{if(!c.signal.aborted)setError(String(e.message||e))}).finally(()=>{if(!c.signal.aborted)setLoading(false)});
+    setDailyLoading(true);
+    api('chart?ticker='+encodeURIComponent(ticker),{signal:c.signal}).then(d=>{if(!c.signal.aborted){setDaily(d);setDailyError('')}}).catch(e=>{if(!c.signal.aborted)setDailyError(String(e.message||e))}).finally(()=>{if(!c.signal.aborted)setDailyLoading(false)});
     return()=>c.abort();
   },[ticker]);
   useEffect(()=>{
     if(!ticker||range!=='1D')return;
     const c=new AbortController();
-    setLoading(true);setError('');setMinute(null);
-    api('chart?ticker='+encodeURIComponent(ticker)+'&interval=5m',{signal:c.signal}).then(d=>{if(!c.signal.aborted)setMinute(d)}).catch(e=>{if(!c.signal.aborted)setError(String(e.message||e))}).finally(()=>{if(!c.signal.aborted)setLoading(false)});
+    setMinuteLoading(true);setMinuteError('');setMinute(null);
+    api('chart?ticker='+encodeURIComponent(ticker)+'&interval=5m',{signal:c.signal}).then(d=>{if(!c.signal.aborted)setMinute(d)}).catch(e=>{if(!c.signal.aborted)setMinuteError(String(e.message||e))}).finally(()=>{if(!c.signal.aborted)setMinuteLoading(false)});
     return()=>c.abort();
   },[range,ticker]);
   const intraday=Boolean(ticker&&range==='1D');
   const feed=intraday?minute:daily;
+  const error=intraday?minuteError:dailyError,loading=intraday?minuteLoading:dailyLoading;
   const points=useMemo(()=>{
     const all=(intraday?(minute?.history||[]):(daily?.history||history)).filter(r=>valid(r.close)&&typeof r.date==='string').slice().sort((a,b)=>a.date.localeCompare(b.date));
     if(range==='ALL'||intraday||!all.length)return all;
@@ -52,7 +53,7 @@ export function VantageChart({history=[],ticker,equity=false,source}: {history?:
   const tone=change>=0?'#22734e':'#b24c42',color=equity?'#906b46':tone;
   const activeIndex=Math.min(hover??n-1,n-1);
   const choose=(e:PointerEvent<SVGSVGElement>)=>{const b=e.currentTarget.getBoundingClientRect();const px=(e.clientX-b.left)/b.width*w;setHover(Math.max(0,Math.min(n-1,Math.floor((px-left)/(right-left)*n))))};
-  function pick(r:string){if(r===range)return;setHover(null);setError('');setLoading(false);setRange(r)}
+  function pick(r:string){if(r===range)return;setHover(null);setRange(r)}
   return <div className="interactive-chart">
     <div className="chart-toolbar"><div className="chart-ranges" role="group" aria-label="Chart time range">{intervals.map(r=><button type="button" key={r} aria-pressed={range===r} className={range===r?'active':''} onClick={()=>pick(r)}>{r}</button>)}</div>{!equity&&<div className="chart-ranges" role="group" aria-label="Chart style"><button type="button" aria-pressed={mode==='line'} className={mode==='line'?'active':''} onClick={()=>setMode('line')}>Line</button><button type="button" aria-pressed={mode==='candles'} className={mode==='candles'?'active':''} onClick={()=>setMode('candles')} disabled={!candles}>Candles</button></div>}</div>
     <div className="chart-readout"><div><small>{hover===null?'Latest in range':'Selected point'} · {selected?fmtDate(selected.date,intraday):'—'}</small><strong>{indianAmount(selected?.close)}</strong></div><div className={change>=0?'up':'down'}>{changePct===null?'—':(change>=0?'+':'')+number(changePct)+'%'}<small>Over displayed range</small></div>{selected&&ohlc(selected)&&<div className="chart-ohlc">{(['open','high','low','close'] as const).map(k=><span key={k}>{k[0].toUpperCase()} {number(selected[k])}</span>)}<span>Vol {number(selected.volume,0)}</span></div>}</div>

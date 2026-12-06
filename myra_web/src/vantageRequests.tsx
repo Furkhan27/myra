@@ -4,10 +4,10 @@ type Work={id:string;label:string;percent:number|null;detail:string;started:numb
 const active=new Map<string,Work>();
 const listeners=new Set<()=>void>();
 const emit=()=>listeners.forEach(f=>f());
-const measuredPaths=['swing','quality','quant/replay','quant/walk-forward','quant/portfolio','company-evidence','cloud-ai','chart'];
+const measuredPaths=['watchlist','swing','quality','quant/replay','quant/walk-forward','quant/portfolio','company-evidence','cloud-ai','chart'];
 const labels:Record<string,string>={'swing':'Scanning swing setups','quality':'Screening business quality','quant/replay':'Time Machine','quant/walk-forward':'Walk-forward validation','quant/portfolio':'Portfolio backtest','company-evidence':'Fetching financials and news','cloud-ai':'Cloud research','chart':'Loading chart','brief':'Reading company research','watchlist':'Updating watchlists','paper':'Paper trading','status':'Reading provider coverage','size':'Calculating position size','plans':'Trade plans','portfolio':'Portfolio','securities/search':'Finding company'};
 export async function api(path:string,init?:RequestInit){
-  const route=path.split('?')[0],measured=measuredPaths.includes(route),id=crypto.randomUUID();
+  const route=path.split('?')[0],measured=measuredPaths.includes(route)&&(route!=='watchlist'||!init?.method||init.method==='GET'),id=crypto.randomUUID();
   const work:Work={id,label:labels[route]||'Updating workspace',percent:null,detail:'',started:Date.now(),measured};
   active.set(id,work);emit();
   const headers=new Headers(init?.headers);
