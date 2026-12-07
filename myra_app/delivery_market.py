@@ -244,13 +244,17 @@ def refresh_batch(conn, limit=80, stop=None, priority_only=False, only_ticker=No
         # Resolve the DB directory from this connection, including isolated test databases.
         db=Path(conn.execute("PRAGMA database_list").fetchone()[2]).parent
         with closing(ro("myra_technical.db",db)) as tech:
-            for sym,d in tech.execute("SELECT symbol,MAX(date) FROM technical_data GROUP BY symbol"):
+            if priority_only or only_ticker:
+                local_rows=[(t[:-3],tech.execute("SELECT MAX(date) FROM technical_data WHERE symbol=?",(t[:-3],)).fetchone()[0]) for t in priority if t.endswith(".NS")]
+            else:local_rows=tech.execute("SELECT symbol,MAX(date) FROM technical_data GROUP BY symbol")
+            for sym,d in local_rows:
                 t=sym+".NS";latest[t]=max(latest.get(t,""),d or "")
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='eod2_imports'").fetchone():
             for t,d in conn.execute("SELECT ticker,latest FROM eod2_imports WHERE rows>0"):
                 latest[t]=max(latest.get(t,""),d)
         priority |= set(t+".NS" for t in universe(db)) if not priority_only else set()
     except (sqlite3.Error,OSError):pass
+    watched=set(tickers(conn,True)) | set(active_tickers(conn))
     retry=(now()-timedelta(minutes=30)).isoformat()
     def due(r):
         t=r["ticker"]
@@ -259,7 +263,7 @@ def refresh_batch(conn, limit=80, stop=None, priority_only=False, only_ticker=No
         if expected and latest.get(t,"")>=expected and snapshots.get(t,"")>=(now()-timedelta(days=7)).isoformat():return False
         return (not priority_only or t in priority) and (checked<cutoff or (t in priority and expected and (latest.get(t) or "")<expected and checked<retry) or (t in priority and t in failed and checked<missing_retry and t not in snapshots))
     pending = sorted((r for r in candidates if due(r)),
-                     key=lambda r: (r["ticker"] not in priority,attempts.get(r["ticker"], ""),r["exchange"]!="NSE",r["symbol"]))
+                     key=lambda r: (r["ticker"] not in watched,r["ticker"] not in priority,attempts.get(r["ticker"], ""),r["exchange"]!="NSE",r["symbol"]))
     snaps={r[0]:r[1] for r in conn.execute("SELECT ticker,retrieved FROM snapshots")}
     snap_cutoff=(now()-timedelta(days=7)).isoformat()
     counts = {"attempted":0,"prices_updated":0,"fundamentals_updated":0,"failures":0}

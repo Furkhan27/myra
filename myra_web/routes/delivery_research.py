@@ -304,7 +304,11 @@ def cloud_generate(payload: dict,x_vantage_progress: str|None=Header(None)):
         raise HTTPException(status_code=422,detail="Explicit external research consent required.")
     try:
         with track(x_vantage_progress,"Cloud research"):
-            return generate(ticker,mode=payload.get("mode","quick"))
+            result=generate(ticker,mode=payload.get("mode","quick"))
+            from myra_app.research_library import save_report
+            try:save_report(result)
+            except (ValueError,OSError,__import__("sqlite3").Error):result["storage_warning"]="Research generated, but local history could not be saved."
+            return result
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
@@ -416,3 +420,20 @@ def import_local_data(x_vantage_progress: str|None=Header(None)):
     from myra_app.vantage_eod2 import sync
     with track(x_vantage_progress,"Importing local EOD2 files"):
         return sync()
+
+
+@router.get("/research-library")
+def research_library(ticker:str=Query(pattern=r"^[A-Za-z0-9&_-]{1,40}\.(NS|BO)$")):
+    from myra_app.research_library import read
+    return read(ticker.upper())
+
+@router.post("/research-library/note")
+def research_note(payload:dict):
+    from myra_app.research_library import save_note
+    try:return save_note(str(payload.get("ticker","")).upper(),payload.get("note"))
+    except ValueError as exc:raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+@router.delete("/research-library/report")
+def remove_report(ticker:str=Query(pattern=r"^[A-Za-z0-9&_-]{1,40}\.(NS|BO)$"),generated:str=Query(max_length=80)):
+    from myra_app.research_library import delete_report
+    return delete_report(ticker.upper(),generated)

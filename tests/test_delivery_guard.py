@@ -13,3 +13,11 @@ class GuardTests(unittest.TestCase):
     def test_portfolio_network_block(self):
         self.assertTrue(private_network_blocked("/api/portfolio/live-prices"))
         self.assertFalse(private_network_blocked("/api/portfolio/holdings"))
+
+    def test_focused_surface(self):
+        from myra_web.delivery_guard import focused_route
+        self.assertTrue(focused_route('/api/delivery/status','GET'))
+        self.assertTrue(focused_route('/api/portfolio/holdings/RELIANCE.NS','PUT'))
+        self.assertFalse(focused_route('/api/portfolio/refresh','POST'))
+        self.assertFalse(focused_route('/api/query','POST'))
+        self.assertFalse(focused_route('/api/portfolio/holdings/RELIANCE.NS/other','DELETE'))

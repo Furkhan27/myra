@@ -75,12 +75,13 @@ def sync(db=DB,root=None,stop=None):
                     if not old and local.get(t,"")>=last:
                         # Legacy source may contain older adjusted revisions. Compare the last close;
                         # same-date changes are not silently ignored.
-                        row=tech.execute("SELECT close FROM technical_data WHERE symbol=? AND date=?",(t[:-3],last)).fetchone()
-                        if row and row[0] is not None:
+                        row=tech.execute("SELECT open,high,low,close,volume FROM technical_data WHERE symbol=? AND date=?",(t[:-3],last)).fetchone()
+                        if row and all(v is not None for v in row):
                             with p.open("r",encoding="utf-8-sig",newline="") as f:header=next(csv.reader(f))
                             fields=next(csv.reader([tail[-1].decode("utf-8")])) if tail else []
-                            close=core.finite(dict(zip(header,fields)).get("Close"))
-                            if close is not None and abs(close-row[0])<=max(.0001,abs(row[0])*1e-6):
+                            record=dict(zip(header,fields))
+                            values=[core.finite(record.get(k)) for k in ("Open","High","Low","Close","Volume")]
+                            if all(v is not None and abs(v-old)<=max(.0001,abs(old)*1e-6) for v,old in zip(values,row)):
                                 with c:c.execute("INSERT OR REPLACE INTO eod2_imports VALUES (?,?,?,?,?)",(t,before.st_mtime_ns,before.st_size,last,0))
                                 unchanged+=1;continue
                     rows=parse_csv(p)

@@ -128,11 +128,11 @@ app = FastAPI(title="Vantage Local Research API", lifespan=_lifespan)
 async def delivery_local_guard(request, call_next):
     token = os.getenv("MYRA_LOCAL_TOKEN")
     if token:
-        from myra_web.delivery_guard import permitted, private_network_blocked
+        from myra_web.delivery_guard import permitted, private_network_blocked, focused_route
         if not permitted(request.headers, token):
             return JSONResponse(status_code=403, content={"detail":"Use the local Vantage launcher."})
-        if private_network_blocked(request.url.path):
-            return JSONResponse(status_code=403, content={"detail":"Private portfolio network refresh disabled in delivery mode."})
+        if not focused_route(request.url.path,request.method) or private_network_blocked(request.url.path):
+            return JSONResponse(status_code=403, content={"detail":"This legacy endpoint is disabled in the protected Vantage workspace."})
     return await call_next(request)
 
 
@@ -154,7 +154,7 @@ app.add_middleware(
 @app.exception_handler(Exception)
 async def global_exception_handler(request, exc):
     return JSONResponse(
-        status_code=500, content={"detail": f"Internal server error: {exc}"}
+        status_code=500, content={"detail": "Internal server error. Inspect the local backend log." if os.getenv("MYRA_LOCAL_TOKEN") else f"Internal server error: {exc}"}
     )
 
 

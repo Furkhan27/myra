@@ -20,3 +20,13 @@ def permitted(headers, token):
 def private_network_blocked(path):
     return path in {"/api/portfolio/refresh","/api/portfolio/live-prices",
                     "/api/portfolio/refresh-industry"}
+
+
+def focused_route(path,method):
+    """Only active Vantage APIs and the exact local holding CRUD surface."""
+    import re
+    if path.startswith("/api/delivery/"):
+        return method in ("GET","POST","PUT","DELETE")
+    if path=="/api/portfolio/holdings":
+        return method=="POST"
+    return method in ("PUT","DELETE") and bool(re.fullmatch(r"/api/portfolio/holdings/[A-Za-z0-9&_.-]{1,45}",path))
