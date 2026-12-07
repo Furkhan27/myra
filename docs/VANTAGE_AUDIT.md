@@ -10,3 +10,5 @@ Changes:
 - Research priorities, deduplicated headlines, prefilled illustrative reference plans, invalidated sizing after inputs change, stored private notes and manual cloud reports. Reports kept at most ten per ticker and 500 total. Daily AI store unchanged. Notes never included in external evidence.
 - Protected launcher restricts API to delivery routes and local holding mutations. Legacy app remains available outside protected mode. No comprehensive security or dependency audit; local OS processes trusted.
 - CI offline synthetic tests do not prove live market-data coverage, UI browser behavior, provider reliability or profitability. No real order functionality. Historical catalyst archive, official bank-specific metrics, verified filings extraction, licensed real-time feeds, long-term delisted data, and prospective profitability still unresolved.
+
+Same-session official close divergence above 1% blocks current scanner references until investigated. No official quote does not imply verification. Simulations track changed inputs per result. Added common-window synthetic DB integration coverage.

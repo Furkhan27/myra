@@ -8,6 +8,7 @@ from myra_app import delivery_research as core,delivery_market as market
 from myra_app import delivery_intelligence as intel,release1_data as data
 from myra_app.market_intelligence_rules import swing_context,financial_context
 from myra_app.watchlist_rules import assess
+from myra_app import price_integrity as integrity
 
 DB=core.DB
 
@@ -48,7 +49,10 @@ def evaluate(ticker,bars,f,tech,val,cache,ctx,db=DB):
     if ticker.endswith(".NS"):
         data.init(cache)
         filings=[dict(r) for r in cache.execute("SELECT kind,date,title,url FROM release1_filings WHERE symbol=? AND kind='announcement' ORDER BY date DESC LIMIT 30",(ticker[:-3],))]
-    early=early_evaluate(bars,idx,expected,filings)
+    check=integrity.assess(bars,expected,integrity.official_quote(cache,ticker))
+    early=integrity.protect(early_evaluate(bars,idx,expected,filings),check)
+    if check["conflict"]:
+        swing.update(status="More market data needed",entry_reference=None,stop_reference=None,target_reference=None)
     if identity["status"] in ("Inactive in catalog","Symbol not verified"):
         early.update(status="Incomplete data",matches=[],missing=early["missing"]+[identity["status"]])
     return {"identity":identity,"swing_analysis":swing,"financial_analysis":financial,"opportunity":early}
@@ -85,7 +89,7 @@ def swing_screen(db=DB):
             evaluated+=1
             sector=intel.fundamentals_for(ticker,db,(val,cache)).get("sector")
             a=swing_context(bars,f,ctx[1],ctx[0],ctx[2].get(sector))
-            if a["status"]=="Review swing setup" and data.identity(cache,ticker,True)["status"]!="Inactive in catalog":
+            if a["status"]=="Review swing setup" and not integrity.assess(bars,ctx[0],integrity.official_quote(cache,ticker))["conflict"] and data.identity(cache,ticker,True)["status"]!="Inactive in catalog":
                 candidates.append({**item,**f,"source":source,"sector":sector,**a})
     candidates.sort(key=lambda x:(-x["relative_nifty_pp"],-x["return20"],x["ticker"]))
     return {"as_of":ctx[0],"benchmark_date":max(ctx[1],default=None),"universe":len(items),"evaluated":evaluated,

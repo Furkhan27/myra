@@ -5,6 +5,7 @@ from statistics import median
 from myra_app import delivery_research as core,delivery_market as market,delivery_intelligence as intel,release1_data as data
 from myra_app.opportunity_rules import evaluate,regime,VERSION,STRATEGIES
 from myra_app.vantage_progress import report
+from myra_app import price_integrity as integrity
 DB=core.DB
 
 def filing_map(cache):
@@ -26,7 +27,7 @@ def screen(db=DB,watch_only=False):
         for j,item in enumerate(items):
             if not watch_only:report(5+int(90*j/max(1,len(items))),"Screening early setups",f"{j}/{len(items)}")
             t=item["ticker"]; rows,source=intel.bars_for(t,db,65,(tech,cache))
-            a=evaluate(rows,idx,expected,filings.get(t,[]))
+            a=integrity.protect(evaluate(rows,idx,expected,filings.get(t,[])),integrity.assess(rows,expected,integrity.official_quote(cache,t)))
             identity=data.identity(cache,t,bool(rows))
             if identity["status"] in ("Inactive in catalog","Symbol not verified"):
                 a.update(status="Incomplete data",matches=[],missing=a["missing"]+[identity["status"]])

@@ -47,6 +47,7 @@ def advance_experiment(record,rows,source,days):
     lookup={r[0]:r for r in rows}
     signal=lookup.get(record.get("signal_date"))
     first=q.candle(lookup.get(eligible[0]))
+    if record.get("signal_date") and not signal:return None,"Original signal-day candle unavailable; no substituted price"
     if signal and first and not entry_allowed(signal[4],first[0]):return {"skipped":True,"reason":"opening_gap"},None
     outcome=q.trade([lookup.get(d) for d in eligible[:5]],5,3,6,.2,.1)
     if outcome is None:return None,"Missing or invalid candle; no substituted entry"
