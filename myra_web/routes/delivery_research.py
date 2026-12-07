@@ -43,9 +43,9 @@ def replay(symbol: str = Query(min_length=1, max_length=40, pattern=r"^[A-Za-z0-
 
 
 @router.get("/size")
-def size(entry: float, stop: float, capital: float, risk_pct: float, fee_pct: float = 0.2):
+def size(entry: float, stop: float, capital: float, risk_pct: float, fee_pct: float = 0.2, slippage_pct: float = 0):
     try:
-        return research.size_position(entry, stop, capital, risk_pct, fee_pct)
+        return research.size_position(entry, stop, capital, risk_pct, fee_pct, slippage_pct)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -381,3 +381,30 @@ def recover_stock(payload:dict,x_vantage_progress: str|None=Header(None)):
         with track(x_vantage_progress,"Retry missing company evidence"):
             return recover(t)
     except ValueError as exc:raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.get("/quant/compare")
+def compare_latest():
+    from myra_app.strategy_lab import latest
+    return {"comparison":latest()}
+
+@router.post("/quant/compare")
+def compare_strategies(payload:dict,x_vantage_progress: str|None=Header(None)):
+    from myra_app.strategy_lab import compare
+    from myra_app.quant_engine import PORTFOLIO_LOCK
+    from myra_app.quant_rules import finite
+    defaults={"horizon":5,"stop":3,"target":6,"fee":.2,"slippage":.1,"capital":100000,"max_positions":5,"risk_pct":1}
+    args={k:payload.get(k,v) for k,v in defaults.items()}
+    if any(not isinstance(v,(int,float)) or isinstance(v,bool) or finite(v) is None for v in args.values()):
+        raise HTTPException(status_code=422,detail="Invalid comparison inputs")
+    for k in ("max_positions","horizon"):
+        if int(args[k])!=args[k]:raise HTTPException(status_code=422,detail="Whole session and position counts required")
+        args[k]=int(args[k])
+    if not PORTFOLIO_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409,detail="A market-wide simulation is already running")
+    try:
+        with track(x_vantage_progress,"Comparing strategies"):
+            return compare(**args)
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+    finally:PORTFOLIO_LOCK.release()

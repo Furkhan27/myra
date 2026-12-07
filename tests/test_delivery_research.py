@@ -35,3 +35,9 @@ class DeliveryResearchTests(unittest.TestCase):
 
     def test_short_history(self):
         self.assertIsNone(swing_features([("2026-12-04", 100, 1000, 50)]))
+
+    def test_sizing_includes_slippage(self):
+        p=size_position(100,97,100000,1,.2,.1)
+        self.assertEqual(p['shares'],278)
+        self.assertLessEqual(p['planned_loss'],1000)
+        self.assertLess(p['shares'],size_position(100,97,100000,1,.2)['shares'])

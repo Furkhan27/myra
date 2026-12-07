@@ -148,19 +148,22 @@ def quality_screen(db=DB, limit=40):
             "method": "Positive ROE, revenue growth, earnings growth, P/E and EPS checks. No cross-sector valuation ranking; debt is displayed, not scored. Snapshots are not historical financial statements."}
 
 
-def size_position(entry, stop, capital, risk_pct, fee_pct=0.2):
-    values = (entry, stop, capital, risk_pct, fee_pct)
+def size_position(entry, stop, capital, risk_pct, fee_pct=0.2, slippage_pct=0):
+    values = (entry, stop, capital, risk_pct, fee_pct, slippage_pct)
     if not all(finite(v) is not None for v in values):
         raise ValueError("All sizing inputs must be finite")
-    if not 0 < stop < entry or capital <= 0 or not 0 < risk_pct <= 5 or not 0 <= fee_pct <= 5:
-        raise ValueError("Require 0 < stop < entry, positive capital, risk 0–5%, fees 0–5% per side")
+    if not 0 < stop < entry or capital <= 0 or not 0 < risk_pct <= 5 or not 0 <= fee_pct <= 5 or not 0 <= slippage_pct <= 2:
+        raise ValueError("Require 0 < stop < entry, positive capital, risk 0–5%, fees 0–5% and slippage 0–2% per side")
     fee = fee_pct / 100
-    loss_per_share = entry * (1 + fee) - stop * (1 - fee)
-    qty = min(math.floor(capital / (entry * (1 + fee))),
+    buy = entry * (1 + slippage_pct / 100) * (1 + fee)
+    sell = stop * (1 - slippage_pct / 100) * (1 - fee)
+    loss_per_share = buy - sell
+    qty = min(math.floor(capital / buy),
               math.floor(capital * risk_pct / 100 / loss_per_share))
-    return {"shares": qty, "capital_used": round(qty * entry * (1 + fee), 2),
+    return {"shares": qty, "capital_used": round(qty * buy, 2),
             "planned_loss": round(qty * loss_per_share, 2),
-            "risk_budget": round(capital * risk_pct / 100, 2)}
+            "risk_budget": round(capital * risk_pct / 100, 2), "slippage_pct":slippage_pct, "fee_pct":fee_pct,
+            "loss_per_share":round(loss_per_share,4)}
 
 
 def replay_window(bars, stop_pct, target_pct, fee_pct):

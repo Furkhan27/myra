@@ -18,3 +18,8 @@ class QuantTests(unittest.TestCase):
     def test_validation(self):
         with self.assertRaises(ValueError):q.validate(5,0,6,.2,.1)
         with self.assertRaises(ValueError):q.validate(5,float("nan"),6,.2,.1)
+
+    def test_missing_after_known_exit_not_a_filter(self):
+        r=q.trade([('a',100,110,90,100,1000),None,None,None,None],5,3,6,0,0)
+        self.assertEqual(r['reason'],'stop')
+        self.assertIsNone(q.trade([('a',100,101,99,100,1000),None,None,None,None],5,3,6,0,0))

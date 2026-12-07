@@ -89,10 +89,20 @@ def replay(ticker,horizon=5,stop=3,target=6,fee=.2,slippage=.1,db=DB,strategy='b
             "method":("Exact Release 1 price setup gates" if strategy=="baseline" else "Experimental Release 3 "+strategy+" gates")+", fixed percentage stop/target after next-session open, 70/30 chronological split, no overlap per stock. No sector/fundamental lookahead.",
             "warning":"Historical holdout, not untouched prospective evidence. Current surviving listings, adjusted prices, omitted dividends/rights, costs and incomplete windows can bias results. No profitability claim."}
 
-def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,max_positions=5,risk_pct=1,strategy='baseline'):
+def validate_portfolio(horizon,stop,target,fee,slippage,capital,max_positions,risk_pct):
     q.validate(horizon,stop,target,fee,slippage)
     if not core.positive(capital) or not 1000<=capital<=1e9 or max_positions not in range(1,11) or not core.positive(risk_pct) or risk_pct>2:
         raise ValueError("Capital ₹1,000–1 billion; 1–10 positions; risk 0–2% per trade.")
+
+def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,max_positions=5,risk_pct=1,strategy='baseline',prepared=None,risk_basis=None):
+    validate_portfolio(horizon,stop,target,fee,slippage,capital,max_positions,risk_pct)
+    if prepared is not None:
+        idx,days,cut,candidates,bars,sources,universe=prepared
+    else:
+        idx,days,cut,candidates,bars,sources,universe=prepare_portfolio(db,strategy)
+    return simulate_portfolio(idx,days,cut,candidates,bars,sources,universe,horizon,stop,target,fee,slippage,capital,max_positions,risk_pct,strategy,risk_basis)
+
+def prepare_portfolio(db,strategy):
     # Current NIFTY 500 (survivor-biased); test fixed rules only on later 30%.
     with closing(core.ro("myra_technical.db",db)) as tech,closing(market.connect(db)) as cache:
         idx=data.benchmark(cache)
@@ -110,12 +120,18 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
             for d,score in signals(rows,idx,days[cut],strategy).items():
                 if d>=days[cut]:
                     candidates[d].append((score,t))
+    return idx,days,cut,candidates,bars,sources,universe
+
+def simulate_portfolio(idx,days,cut,candidates,bars,sources,universe,horizon,stop,target,fee,slippage,capital,max_positions,risk_pct,strategy,risk_basis=None):
     from myra_app.opportunity_rules import entry_allowed
     gap_skips=0
     cash=capital; positions={}; trades=[]; curve=[{'date':days[cut],'equity':round(capital,2)}]; peak=capital; dd=0; skipped=0
     for i in range(cut+1,len(days)):
         report(70+int(27*(i-cut-1)/max(1,len(days)-cut-1)),"Simulating cash portfolio",f"{i-cut}/{len(days)-cut-1} sessions")
         d,prior=days[i],days[i-1]
+        # Size on prior-session marked equity (known before today opens), not initial cash.
+        risk_equity=curve[-1]["equity"]
+        if risk_basis=="initial" or (risk_basis is None and strategy=="baseline"):risk_equity=capital  # preserve the original comparator
         # Entries before any same-day exits, so cash is never reused intraday.
         if i+horizon<=len(days):
             for _,t in sorted(candidates[prior],key=lambda x:(-x[0],x[1])):
@@ -129,8 +145,8 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
                 buy,lo,hi=q.enter(bar,stop,target,slippage)
                 unit=q.cost(buy,fee)
                 loss=unit-q.sale(lo,slippage,fee)
-                qty=int(min(cash,capital/max_positions)/unit)
-                qty=min(qty,int(capital*risk_pct/100/loss)) if loss>0 else 0
+                qty=int(min(cash,risk_equity/max_positions)/unit)
+                qty=min(qty,int(risk_equity*risk_pct/100/loss)) if loss>0 else 0
                 if qty<=0:continue
                 cash-=qty*unit
                 positions[t]={"qty":qty,"entry":buy,"stop":lo,"target":hi,"start":i,"entry_date":d,"cost":qty*unit}
@@ -150,11 +166,11 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
         curve.append({"date":d,"equity":round(equity,2)})
     if positions:
         raise RuntimeError("Unexpected unclosed position")
-    return {"strategy":strategy,"version":q.VERSION if strategy=="baseline" else "r3-early-opportunities-v1/"+strategy,"start":days[cut],"end":days[-1],"universe":len(universe),"loaded":len(bars),
+    return {"strategy":strategy,"risk_basis":risk_basis or ("initial" if strategy=="baseline" else "prior_equity"),"version":q.VERSION if strategy=="baseline" else "r3-early-opportunities-v1/"+strategy,"start":days[cut],"end":days[-1],"universe":len(universe),"loaded":len(bars),
             "sources":dict(sources),"capital":capital,"final_equity":round(cash,2),"net_return_pct":round((cash/capital-1)*100,3),
             "max_drawdown_pct":round(dd,3),"benchmark_return_pct":round((idx[days[-1]]/idx[days[cut]]-1)*100,3),
             "stats":q.stats(trades),"skipped_missing_entry":skipped,"skipped_entry_gaps":gap_skips,"curve":curve,"recent_trades":trades[-30:],
-            "warning":("Experimental opening gaps beyond ±3% from signal close are skipped. " if strategy!="baseline" else "")+"Benchmark and strategy chart anchored to initial capital at signal-day close. Current NIFTY 500 membership, not historical membership. Fixed risk on initial cash, no leverage, no same-day cash reuse, estimated symmetric costs; index is price-only close-to-close. This historical holdout is not prospective validation."}
+            "warning":("Experimental opening gaps beyond ±3% from signal close are skipped. " if strategy!="baseline" else "")+"Benchmark and strategy chart anchored to initial capital at signal-day close. Current NIFTY 500 membership, not historical membership. Risk basis is reported separately; no leverage, no same-day cash reuse, estimated symmetric costs; index is price-only close-to-close. This historical holdout is not prospective validation."}
 
 
 # Predeclared alternatives, not a search over arbitrary user-selected thresholds.

@@ -52,14 +52,16 @@ def cost(buy,fee):
     return buy*(1+fee/100)
 
 def trade(rows,horizon,stop,target,fee,slippage):
-    """Requires a complete aligned horizon; stops first and models adverse gaps."""
+    """Requires aligned horizon slots and valid candles until exit; models adverse gaps."""
     if len(rows)!=horizon:
         return None
     bars=[candle(r) for r in rows]
-    if any(b is None for b in bars):
+    if bars[0] is None:
         return None
     buy,lo,hi=enter(bars[0],stop,target,slippage)
     for i,bar in enumerate(bars):
+        if bar is None:
+            return None  # Unknown while exposed; later missing data after a known exit is irrelevant.
         outcome=exit_bar(bar,lo,hi,i==horizon-1)
         if outcome:
             reason,raw=outcome
