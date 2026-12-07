@@ -26,6 +26,8 @@ class OrchestrationTests(unittest.TestCase):
             with patch.object(ai,"configuration",return_value=("groq","mock-model","mock-key")),patch.object(ai,"packets",return_value=evidence),patch("requests.post",side_effect=respond) as post:
                 report=ai.generate("TEST.NS",db=db,mode="deep")
                 self.assertEqual(post.call_count,6)
+                self.assertEqual(report["evidence"],evidence)
+                self.assertEqual(report["ticker"],"TEST.NS")
                 self.assertEqual(set(report["specialists"]),{"technical","fundamental","quantitative","risk"})
                 self.assertIn("news",report["failures"])
                 self.assertNotIn("mock-key",str(report))
