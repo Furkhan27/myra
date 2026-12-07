@@ -169,11 +169,13 @@ def refresh_filings(conn,symbols,stop=None):
                 return
 
 
-def refresh_extra(conn,stop=None,db=DB):
+def refresh_extra(conn,stop=None,db=DB,priority_only=False):
+    from myra_app.provider_batch import waves,cooling
     from myra_app.delivery_watchlist import tickers
     from myra_app.delivery_evidence import refresh
     init(conn)
-    refresh_benchmark(conn)
+    if not cooling():
+        refresh_benchmark(conn)
     symbols=tickers(conn,True)
     refresh_filings(conn,symbols,stop)
     # New schema key forces a one-time recheck of previously misparsed statement caches.
@@ -181,31 +183,30 @@ def refresh_extra(conn,stop=None,db=DB):
     from myra_app import delivery_intelligence as intel
     from myra_app.delivery_watchlist import sector_medians
     from myra_app.watchlist_rules import assess
-    watched=[t for t in symbols if due(conn,"statements_v2:"+t,24*7)]
+    def statement_due(t):
+        row=conn.execute("SELECT error FROM release1_attempts WHERE key=?",("statements_v2:"+t,)).fetchone()
+        return due(conn,"statements_v2:"+t,6 if row and row[0] else 24*7)
+    watched=[t for t in symbols if statement_due(t)]
     extra=[]
     with closing(core.ro("myra_valuation.db",db)) as val:
         val.row_factory=sqlite3.Row
         peers=sector_medians(val,conn)
-        for item in intel.listed(db):
+        for item in ([] if priority_only else intel.listed(db)):
             t=item["ticker"]
-            if t in symbols or not due(conn,"statements_v2:"+t,24*7):
+            if t in symbols or not statement_due(t):
                 continue
             f=intel.fundamentals_for(t,db,(val,conn))
             if assess(None,f,None,None,market.now(),peers.get(f.get("sector")))["long_status"]=="Review long-term quality":
                 extra.append(t)
-    queue=watched[:4]+extra[:2]
-    for t in queue:
-        if stop is not None and stop.is_set():
-            break
-        try:
-            result=refresh(t,db)
-            if not any(result.get("statements",{}).values()):
-                raise ValueError("No annual statement rows returned")
-            attempt(conn,"statements_v2:"+t)
-        except Exception as exc:
-            attempt(conn,"statements_v2:"+t,str(exc)[:240])
-        if stop is not None and stop.wait(1):
-            break
+    queue=watched[:8]+extra[:2]
+    def fetch(t):
+        result=refresh(t,db)
+        if not any(result.get("statements",{}).values()):
+            return {"errors":["No annual statement rows returned",*result.get("errors",{}).values()]}
+        return {"errors":list(result.get("errors",{}).values()),"ok":True}
+    for t,result in waves(queue,fetch,stop,width=2):
+        errors=result.get("errors",[])
+        attempt(conn,"statements_v2:"+t,"; ".join(str(x) for x in errors)[:240] if errors else None)
 
 
 def identity(conn,ticker,has_history=False):

@@ -20,14 +20,14 @@ const message=(e:unknown)=>e instanceof Error?e.message:String(e);
 function useLoad(path:string, pollMs=0){
   const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
   const [version,setVersion]=useState(0);
-  const lastPath=useRef(path);
+  const lastPath=useRef(path),inFlight=useRef(false);
   useEffect(()=>{
-    const c=new AbortController();setLoading(true);setError('');
+    const c=new AbortController();inFlight.current=true;setLoading(true);setError('');
     if(lastPath.current!==path){setData(null);lastPath.current=path;}
-    api(path,{signal:c.signal}).then(d=>{if(!c.signal.aborted)setData(d)}).catch(e=>{if(!c.signal.aborted)setError(message(e))}).finally(()=>{if(!c.signal.aborted)setLoading(false)});
-    return ()=>c.abort();
+    api(path,{signal:c.signal}).then(d=>{if(!c.signal.aborted)setData(d)}).catch(e=>{if(!c.signal.aborted)setError(message(e))}).finally(()=>{if(!c.signal.aborted){inFlight.current=false;setLoading(false)}});
+    return ()=>{c.abort();inFlight.current=false};
   },[path,version]);
-  useEffect(()=>{if(!pollMs)return;const id=window.setInterval(()=>setVersion(v=>v+1),pollMs);return ()=>window.clearInterval(id)},[pollMs]);
+  useEffect(()=>{if(!pollMs)return;const id=window.setInterval(()=>{if(!inFlight.current)setVersion(v=>v+1)},pollMs);return ()=>window.clearInterval(id)},[pollMs]);
   return {data,error,loading,refresh:()=>setVersion(v=>v+1)};
 }
 
@@ -49,7 +49,7 @@ function StockTable({rows,remove}:{rows:Data[],remove?:(t:string)=>void}){
     <tbody>{rows.map(r=><tr key={r.ticker}>
       <td><Link className="stock-name" to={stockLink(r.ticker)}>{r.ticker.endsWith('.BO')&&r.identity?.name?r.identity.name:r.symbol}<ChevronRight size={14}/></Link><small>{r.ticker.endsWith('.BO')?'BSE '+r.symbol:'NSE'} · {stamp(r.price_date)}</small>{r.identity?.status&&r.identity.status!=='Exchange catalog match'&&<small>{r.identity.status}</small>}{!r.fresh_price&&r.price_error&&<small title={r.price_error}>Price check failed · {stamp(r.price_checked)}</small>}{!r.fresh_price&&r.provider_ticker&&r.provider_ticker!==r.ticker&&<small>Provider: {r.provider_ticker}</small>}</td>
       <td>{money(r.last_close)}</td><td className={r.technical?.return5>0?'up':r.technical?.return5<0?'down':''}>{pct(r.technical?.return5)}</td>
-      <td><Pill value={r.swing_status}/></td><td><Pill value={r.long_status}/></td>
+      <td><Pill value={r.swing_status}/>{r.swing_status==="More market data needed"&&r.price_gaps?.length>0&&<details className="gap-details"><summary>Why?</summary>{r.price_gaps.map((x:string)=><small key={x}>{x}</small>)}</details>}</td><td><Pill value={r.long_status}/>{r.long_status==="More research needed"&&r.quality_gaps?.length>0&&<details className="gap-details"><summary>Why?</summary>{r.quality_gaps.map((x:string)=><small key={x}>{x}</small>)}</details>}</td>
       <td>{r.news_error?'Check failed':r.news_retrieved?stamp(r.news_retrieved):'Not fetched'}{r.news?.length>0&&<small>{r.news.length} headlines</small>}</td>
       {remove&&<td><button className="icon-button" aria-label={'Remove '+r.symbol} onClick={()=>remove(r.ticker)}><X size={16}/></button></td>}
     </tr>)}</tbody></table></div>;
@@ -74,7 +74,7 @@ function WatchEditor({done,monitoring,worker,groupId,groupName}:{done:()=>void,m
   </section>
 }
 function WatchPage({today=false}:{today?:boolean}){
-  const {data,error,loading,refresh}=useLoad('watchlist',300000);
+  const {data,error,loading,refresh}=useLoad('watchlist',30000);
   const plans=useLoad('plans',300000);
   const [filter,setFilter]=useState('all'),[query,setQuery]=useState(''),[mutationError,setMutationError]=useState('');
   const [selectedGroup,setSelectedGroup]=useState('default');
@@ -106,8 +106,8 @@ function WatchPage({today=false}:{today?:boolean}){
     await mutate(async()=>{await post('watchlists/transfer',{source:selectedGroup,destination,ticker:transferStock,move});setTransferStock('');setDestination('')});
   }
   const swing=rows.filter(r=>r.swing_status==='Review swing setup'),quality=rows.filter(r=>r.long_status==='Review long-term quality');
-  const stale=rows.filter(r=>!r.fresh_price);
-  const visible=rows.filter(r=>(r.ticker.includes(query.toUpperCase())||String(r.identity?.name||'').toUpperCase().includes(query.toUpperCase()))&&(filter==='all'||filter==='swing'&&r.swing_status==='Review swing setup'||filter==='quality'&&r.long_status==='Review long-term quality'||filter==='stale'&&!r.fresh_price));
+  const stale=rows.filter(r=>!r.fresh_price),gaps=rows.filter(r=>r.swing_status==='More market data needed'||r.long_status==='More research needed');
+  const visible=rows.filter(r=>(r.ticker.includes(query.toUpperCase())||String(r.identity?.name||'').toUpperCase().includes(query.toUpperCase()))&&(filter==='all'||filter==='swing'&&r.swing_status==='Review swing setup'||filter==='quality'&&r.long_status==='Review long-term quality'||filter==='stale'&&!r.fresh_price||filter==='gaps'&&(r.swing_status==='More market data needed'||r.long_status==='More research needed')));
   const news=rows.flatMap(r=>(r.news||[]).map((item:Data)=>({...item,ticker:r.ticker}))).sort((a,b)=>String(b.published||'').localeCompare(String(a.published||''))).slice(0,6);
   async function remove(t:string){await mutate(()=>api('watchlist/'+encodeURIComponent(t)+'?group_id='+encodeURIComponent(selectedGroup),{method:'DELETE'}))}
   return <>
@@ -119,12 +119,12 @@ function WatchPage({today=false}:{today?:boolean}){
       {groupForm&&<form className="form-row" onSubmit={e=>{e.preventDefault();void saveGroup()}}><label>{groupForm==='new'?'New watchlist name':'Rename watchlist'}<input autoFocus maxLength={60} value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="e.g. Groww — Long term"/></label><button className="primary" disabled={busy||!groupName.trim()}>{groupForm==='new'?'Create':'Save name'}</button><button type="button" className="secondary" onClick={()=>setGroupForm(null)}>Cancel</button></form>}
     </section>}
     <div className="date-line"><span className="live-dot"/> Expected completed session: {stamp(data?.expected_session)} <span>·</span> Local research, not live quotes</div>
-    <div className="metrics four"><Metric label="Stocks tracked" value={rows.length}/><Metric label="Swing setups to review" value={swing.length} sub="5–10 sessions"/><Metric label="Long-term quality matches" value={quality.length}/><Metric label="Prices needing refresh" value={stale.length}/></div>
+    <div className="metrics four"><Metric label="Stocks tracked" value={rows.length}/><Metric label="Swing setups to review" value={swing.length} sub="5–10 sessions"/><Metric label="Long-term quality matches" value={quality.length}/><Metric label="Prices needing refresh" value={stale.length} sub={gaps.length+" with incomplete research evidence"}/></div>
     <Notice error={error||mutationError} loading={loading}/>
     {data&&<WatchEditor key={importGroup} groupId={importGroup} groupName={importName} done={refresh} monitoring={!!data.monitoring} worker={!!data.worker_enabled}/>}
     <section className="panel">
       <div className="section-head"><div><h2>{today?'Today’s watchlist':active?.name||'All tracked stocks'}</h2><p>Open any stock to see the evidence, financials and trade-planning tools.</p></div><input className="search" placeholder="Find symbol…" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Find symbol"/></div>
-      <div className="tabs">{[['all','All stocks'],['swing','Swing setups'],['quality','Long-term'],['stale','Needs refresh']].map(([v,l])=><button key={v} className={filter===v?'selected':''} onClick={()=>setFilter(v)}>{l}</button>)}</div>
+      <div className="tabs">{[['all','All stocks'],['swing','Swing setups'],['quality','Long-term'],['stale','Needs refresh'],['gaps','Missing evidence']].map(([v,l])=><button key={v} className={filter===v?'selected':''} onClick={()=>setFilter(v)}>{l}</button>)}</div>
       {visible.length?<StockTable rows={visible} remove={today||selectedGroup==='all'||busy?undefined:remove}/>:<div className="empty"><List size={28}/><h3>{rows.length?'No stocks match this filter':'Start with your Groww watchlist'}</h3><p>{rows.length?'Try another filter.':'Add your stock symbols above. The briefing will be built from available local market data.'}</p></div>}
     </section>
     {!today&&active&&rows.length>0&&groups.length>1&&<section className="panel"><h2>Copy or move a stock</h2><p className="fine">Copy keeps a stock in both lists. Move removes it from this list only.</p><div className="form-row"><label>Stock<select value={transferStock} onChange={e=>setTransferStock(e.target.value)}><option value="">Choose stock</option>{rows.map(r=><option key={r.ticker} value={r.ticker}>{r.ticker}</option>)}</select></label><label>Destination<select value={destination} onChange={e=>setDestination(e.target.value)}><option value="">Choose watchlist</option>{groups.filter(g=>g.id!==selectedGroup).map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select></label><button className="secondary" disabled={busy||!transferStock||!destination} onClick={()=>transfer(false)}>Copy</button><button className="primary" disabled={busy||!transferStock||!destination} onClick={()=>transfer(true)}>Move</button></div></section>}

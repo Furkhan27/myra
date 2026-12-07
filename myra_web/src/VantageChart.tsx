@@ -10,14 +10,14 @@ const exact=(v:unknown)=>valid(v)?'₹'+v.toLocaleString('en-IN',{minimumFractio
 const signed=(v:number)=> (v>=0?'+':'−')+number(Math.abs(v));
 const percent=(v:number|null)=>v===null?'—':signed(v)+'%';
 export function VantageChart({history=EMPTY,ticker,equity=false,source,title}: {history?:Bar[];ticker?:string;equity?:boolean;source?:string;title?:string}){
-  const [range,setRange]=useState(equity?'MAX':'3M'),[mode,setMode]=useState<'line'|'candles'>('line'),[hover,setHover]=useState<number|null>(null);
+  const [range,setRange]=useState(equity?'MAX':ticker?'1D':'3M'),[mode,setMode]=useState<'line'|'candles'>('line'),[hover,setHover]=useState<number|null>(null);
   const [daily,setDaily]=useState<Feed|null>(null),[minute,setMinute]=useState<Feed|null>(null),[dailyError,setDailyError]=useState(''),[minuteError,setMinuteError]=useState(''),[dailyLoading,setDailyLoading]=useState(false),[minuteLoading,setMinuteLoading]=useState(false);
   const [expanded,setExpanded]=useState(false),[volume,setVolume]=useState(false),[zoom,setZoom]=useState<{start:number;end:number}|null>(null);
   const [comparison,setComparison]=useState<{start:number;end:number}|null>(null),[dimensions,setDimensions]=useState({w:760,h:320});
   const plotRef=useRef<HTMLDivElement>(null),dialogRef=useRef<HTMLDialogElement>(null),expandRef=useRef<HTMLButtonElement>(null),restoreFocus=useRef(false),drag=useRef<number|null>(null);
   const grad=useId().replace(/[^a-zA-Z0-9_-]/g,'');
   const intraday=Boolean(ticker&&(range==='1D'||range==='5D'));
-  useEffect(()=>{setDaily(null);setMinute(null);setRange(equity?'MAX':'3M');setHover(null);setZoom(null);setComparison(null);setDailyError('');setMinuteError('')},[ticker,equity]);
+  useEffect(()=>{setDaily(null);setMinute(null);setRange(equity?'MAX':ticker?'1D':'3M');setHover(null);setZoom(null);setComparison(null);setDailyError('');setMinuteError('')},[ticker,equity]);
   useEffect(()=>{
     if(!ticker)return;
     const c=new AbortController();setDailyLoading(true);

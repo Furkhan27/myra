@@ -132,6 +132,8 @@ def dashboard(db=DB,expected=None):
             assessment["swing_checks"]=extra["swing_analysis"]["checks"]
             assessment["long_status"]=r1.quality_status(assessment["long_status"],extra)
             assessment["quality_checks"]+=extra["financial_analysis"]["checks"]
+            from myra_app.data_gap_details import describe_gaps
+            assessment.update(describe_gaps(price_date,expected,technical,f,medians.get(f.get("sector")),extra,now))
             news=cache.execute("SELECT retrieved,headlines,error,checked FROM watch_news WHERE ticker=?",(ticker,)).fetchone()
             attempt=cache.execute("SELECT checked,error FROM attempts WHERE ticker=?",(ticker,)).fetchone()
             rows.append({**extra,"provider_ticker":market.provider_ticker(ticker),"ticker":ticker,"group_ids":memberships.get(ticker,[]),"symbol":ticker[:-3],"price_date":price_date,
@@ -150,32 +152,32 @@ def dashboard(db=DB,expected=None):
 
 
 def refresh_news(conn,stop=None,limit=20):
-    """Priority watchlist news once per 24h, retaining last successful data on error."""
+    """Bounded parallel retrieval; retain last success on failure."""
     import yfinance as yf
     from myra_app.delivery_evidence import safe_news
+    from myra_app.provider_batch import waves
     init(conn)
     cutoff=(market.now()-timedelta(hours=22)).isoformat()
-    checks={r[0]:r[1] for r in conn.execute("SELECT ticker,checked FROM watch_news")}
-    symbols=sorted(tickers(conn,True),key=lambda t:(checks.get(t,""),t))
+    retry=(market.now()-timedelta(hours=2)).isoformat()
+    checks={r[0]:(r[1],r[2]) for r in conn.execute("SELECT ticker,checked,error FROM watch_news")}
+    symbols=sorted(tickers(conn,True),key=lambda t:(checks.get(t,("",None))[0],t))
+    def due(t):
+        checked,error=checks.get(t,("",None))
+        return checked<(retry if error else cutoff)
+    def fetch(t):
+        return {"items":safe_news(yf.Ticker(market.provider_ticker(t)).news or [])}
     count=0
-    for ticker in [t for t in symbols if checks.get(t,"")<cutoff][:limit]:
-        if stop is not None and stop.is_set():
-            break
+    for ticker,result in waves([t for t in symbols if due(t)][:limit],fetch,stop):
         now=market.now().isoformat()
-        try:
-            items=safe_news(yf.Ticker(market.provider_ticker(ticker)).news or [])
+        if "items" in result:
             with conn:
                 conn.execute("""INSERT INTO watch_news VALUES (?,?,?,?,NULL)
                  ON CONFLICT(ticker) DO UPDATE SET checked=excluded.checked,retrieved=excluded.retrieved,
-                 headlines=excluded.headlines,error=NULL""",(ticker,now,now,json.dumps(items)))
+                 headlines=excluded.headlines,error=NULL""",(ticker,now,now,json.dumps(result["items"])))
             count+=1
-        except Exception as exc:
-            error=str(exc)[:300]
+        else:
+            error="; ".join(result.get("errors",[]))[:300]
             with conn:
                 conn.execute("""INSERT INTO watch_news(ticker,checked,error) VALUES (?,?,?)
                  ON CONFLICT(ticker) DO UPDATE SET checked=excluded.checked,error=excluded.error""",(ticker,now,error))
-            if any(v in error.lower() for v in ("rate limit","429","too many requests")):
-                break
-        if stop is not None and stop.wait(1):
-            break
     return count

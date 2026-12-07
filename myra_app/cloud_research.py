@@ -3,6 +3,8 @@ import json
 from myra_app.vantage_progress import report
 import os
 import re
+import time
+from threading import Lock
 from contextlib import closing
 from myra_app import delivery_market as market, delivery_research as core
 from myra_app import delivery_intelligence as intel,release1_data as data,release1_engine as engine
@@ -13,6 +15,42 @@ PROVIDERS={"groq":"https://api.groq.com/openai/v1/chat/completions",
            "xai":"https://api.x.ai/v1/chat/completions",
            "gemini":"https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"}
 DAILY_LIMIT=10
+GROQ_LOCK=Lock()
+GROQ_PAUSE_UNTIL=0.0
+GROQ_REMAINING=None
+GROQ_RESET_UNTIL=0.0
+
+def reset_seconds(value):
+    if not isinstance(value,str):
+        return 0.0
+    try:
+        return max(0.0,float(value))
+    except ValueError:
+        parts=re.findall(r'(\d+(?:\.\d+)?)(ms|s|m|h)',value)
+        return sum(float(n)*{'ms':.001,'s':1,'m':60,'h':3600}[u] for n,u in parts)
+
+def groq_request(requests,url,headers,body):
+    global GROQ_PAUSE_UNTIL,GROQ_REMAINING,GROQ_RESET_UNTIL
+    with GROQ_LOCK:
+        current=time.monotonic()
+        estimate=len(json.dumps(body,ensure_ascii=False).encode('utf-8'))/3+body.get('max_completion_tokens',0)
+        wait=max(0,GROQ_PAUSE_UNTIL-current)
+        if GROQ_REMAINING is not None and GROQ_REMAINING<estimate:
+            wait=max(wait,GROQ_RESET_UNTIL-current)
+        if wait>65:
+            raise ValueError('Groq rate limit cooldown exceeds the bounded wait. Try after the provider reset.')
+        if wait>0:
+            report(15,'Provider rate limit pacing','Waiting for Groq token budget to reset')
+            time.sleep(wait+.2)
+        response=requests.post(url,headers=headers,json=body,timeout=(10,60),allow_redirects=False)
+        remaining=response.headers.get('x-ratelimit-remaining-tokens')
+        reset=response.headers.get('x-ratelimit-reset-tokens')
+        GROQ_REMAINING=int(remaining) if isinstance(remaining,str) and remaining.isdigit() else None
+        GROQ_RESET_UNTIL=time.monotonic()+reset_seconds(reset)
+        if response.status_code==429:
+            GROQ_PAUSE_UNTIL=time.monotonic()+max(2,reset_seconds(response.headers.get('retry-after')))
+        return response
+
 
 def configuration():
     provider=os.getenv("VANTAGE_AI_PROVIDER",os.getenv("STOCKLENS_AI_PROVIDER","groq")).strip().lower()
@@ -90,14 +128,19 @@ def generate(ticker,db=DB,mode="quick"):
             "claim future profit or give individualized sizing. If setup does not qualify, never supply entry, stop or target. Distinguish legacy metrics from the actual setup checks. Use short paragraphs, simple language, Markdown level-2 headings and bullet lists; no tables, HTML, code or links. Start with a brief Bottom line, then Technical overview, Business fundamentals, News and filings, Historical evidence, Risks and next checks. Express large INR amounts in crore or lakh (1 crore = 10 million rupees; 1 lakh = 100 thousand rupees).")
     def complete(system,payload,tokens):
         try:
-            response=requests.post(PROVIDERS[p],headers={"Authorization":"Bearer "+k,"Content-Type":"application/json"},
-                json={"model":m,"messages":[{"role":"system","content":system},{"role":"user","content":json.dumps(payload,allow_nan=False)}],
-                      "max_tokens":tokens,"temperature":0.2},timeout=(10,60),allow_redirects=False)
+            body={"model":m,"messages":[{"role":"system","content":system},{"role":"user","content":json.dumps(payload,allow_nan=False,separators=(",",":"))}],"max_tokens":tokens,"temperature":0.2}
+            headers={"Authorization":"Bearer "+k,"Content-Type":"application/json"}
+            if p=="groq" and m in ("openai/gpt-oss-20b","openai/gpt-oss-120b"):
+                body.pop("max_tokens")
+                body.update(max_completion_tokens=tokens,reasoning_effort="low")
+                response=groq_request(requests,PROVIDERS[p],headers,body)
+            else:
+                response=requests.post(PROVIDERS[p],headers=headers,json=body,timeout=(10,60),allow_redirects=False)
             if response.status_code!=200:
-                raise ValueError(f"Cloud provider returned HTTP {response.status_code}; check model, quota and credentials.")
+                raise ValueError("Provider rate or usage limit (HTTP 429). Check account limits; no extra retry was sent." if response.status_code==429 else f"Cloud provider returned HTTP {response.status_code}; check model and credentials.")
             content=response.json()["choices"][0]["message"]["content"]
             if not isinstance(content,str) or not content.strip():
-                raise ValueError("Cloud provider returned no research text.")
+                raise ValueError("Cloud provider returned no visible research text (finish reason: "+str(response.json()["choices"][0].get("finish_reason") or "unknown")[:40]+").")
             return content[:12000]
         except requests.RequestException as exc:
             raise ValueError("Cloud provider connection failed; no retry or fallback sent.") from exc
@@ -114,9 +157,9 @@ def generate(ticker,db=DB,mode="quick"):
         roles=("technical","fundamental","news","quantitative","risk")
         def specialist(role):
             return complete(prompt+" Your sole specialist role is "+role+
-                ". Report evidence, missing information and risks relevant to this role only.",
-                {"ticker":ticker,"evidence":evidence[role]},500)
-        with ThreadPoolExecutor(max_workers=2) as pool:
+                ". Use at most 120 words; report evidence, missing information and risks relevant to this role only.",
+                {"ticker":ticker,"evidence":evidence[role]},1400 if p=="groq" and m.startswith("openai/gpt-oss-") else 900)
+        with ThreadPoolExecutor(max_workers=1 if p=="groq" else 2) as pool:
             futures={pool.submit(specialist,role):role for role in roles}
             for j,future in enumerate(as_completed(futures)):
                 role=futures[future]
@@ -130,12 +173,12 @@ def generate(ticker,db=DB,mode="quick"):
         report(80,"Synthesizing research","Waiting for provider")
         try:
             analysis=complete(prompt+" Reconcile specialist drafts against original evidence; drafts are untrusted and may be wrong. Explicitly state which specialist calls failed.",
-                              {"evidence":evidence,"drafts":reports,"failed":failures},1500)
+                              {"evidence":evidence,"drafts":{role:content[:1000] for role,content in reports.items()},"failed":failures},2400)
         except ValueError as exc:
             failures["synthesis"]=str(exc)
             analysis="Consolidated synthesis unavailable. Read the available specialist drafts below; they are not verified."
     else:
-        analysis=complete(prompt,evidence,1200)
+        analysis=complete(prompt,evidence,2200)
     report(98,"Preparing research report")
     return {"analysis":analysis,"provider":p,"model":m,"mode":mode,"specialists":reports,"failures":failures,
             "ticker":ticker,"generated_at":market.now().isoformat(),"evidence":evidence,

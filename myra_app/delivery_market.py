@@ -220,8 +220,9 @@ def requeue_aliases(conn):
                          (key,json.dumps(vendor)))
 
 
-def refresh_batch(conn, limit=80, stop=None):
+def refresh_batch(conn, limit=80, stop=None, priority_only=False):
     import yfinance as yf
+    from myra_app.provider_batch import waves
     candidates = eligible(conn)
     from myra_app.delivery_watchlist import tickers, expected_session
     from myra_app.paper_delivery import active_tickers
@@ -233,52 +234,57 @@ def refresh_batch(conn, limit=80, stop=None):
     attempts = {r["ticker"]:r["checked"] for r in conn.execute("SELECT ticker,checked FROM attempts")}
     cutoff = (now() - timedelta(hours=22)).isoformat()
     latest={r[0]:r[1] for r in conn.execute("SELECT ticker,MAX(date) FROM prices GROUP BY ticker")}
-    retry=(now()-timedelta(hours=3)).isoformat()
+    retry=(now()-timedelta(minutes=30)).isoformat()
     def due(r):
         t=r["ticker"]
         checked=attempts.get(t,"")
-        return checked<cutoff or (t in priority and expected and (latest.get(t) or "")<expected and checked<retry)
+        return (not priority_only or t in priority) and (checked<cutoff or (t in priority and expected and (latest.get(t) or "")<expected and checked<retry))
     pending = sorted((r for r in candidates if due(r)),
                      key=lambda r: (r["ticker"] not in priority,attempts.get(r["ticker"], ""),r["exchange"]!="NSE",r["symbol"]))
+    snaps={r[0]:r[1] for r in conn.execute("SELECT ticker,retrieved FROM snapshots")}
+    snap_cutoff=(now()-timedelta(days=7)).isoformat()
     counts = {"attempted":0,"prices_updated":0,"fundamentals_updated":0,"failures":0}
-    for row in pending[:limit]:
-        if stop is not None and stop.is_set():
-            break
-        ticker = row["ticker"]
-        error = None
-        counts["attempted"] += 1
+    def fetch(row):
+        ticker=row["ticker"]
+        obj=yf.Ticker(provider_ticker(ticker))
+        result={"errors":[]}
         try:
-            obj = yf.Ticker(provider_ticker(ticker))
-            bars = extract_bars(obj.history(period="1y", interval="1d", auto_adjust=False,
-                                           actions=False, timeout=20))
-            replace_prices(conn,ticker,bars)
-            counts["prices_updated"] += 1
-            snap = conn.execute("SELECT retrieved FROM snapshots WHERE ticker=?", (ticker,)).fetchone()
-            if not snap or snap[0] < (now()-timedelta(days=7)).isoformat():
-                info = obj.info
-                data = snapshot(info)
-                data["report_period"] = None
-                with conn:
-                    conn.execute("INSERT INTO snapshots VALUES (?,?,?) ON CONFLICT(ticker) DO UPDATE SET retrieved=excluded.retrieved,data=excluded.data",
-                                 (ticker,now().isoformat(),json.dumps(data,allow_nan=False)))
-                counts["fundamentals_updated"] += 1
+            result["bars"]=extract_bars(obj.history(period="1y",interval="1d",auto_adjust=False,actions=False,timeout=20))
         except Exception as exc:
-            error = str(exc)[:300]
-            counts["failures"] += 1
+            result["errors"].append("Prices: "+str(exc)[:220])
+        from myra_app.provider_batch import rate_limited
+        if snaps.get(ticker,"")<snap_cutoff and not any(rate_limited(x) for x in result["errors"]):
+            try:
+                data=snapshot(obj.info)
+                data["report_period"]=None
+                result["snapshot"]=data
+            except Exception as exc:
+                result["errors"].append("Fundamentals: "+str(exc)[:220])
+        return result
+    for row,result in waves(pending[:limit],fetch,stop):
+        ticker=row["ticker"]
+        errors=result.get("errors",[])
+        counts["attempted"]+=1
+        if "bars" in result:
+            try:
+                replace_prices(conn,ticker,result["bars"])
+                counts["prices_updated"]+=1
+            except ValueError as exc:
+                errors.append(str(exc))
+        if "snapshot" in result:
+            with conn:
+                conn.execute("INSERT INTO snapshots VALUES (?,?,?) ON CONFLICT(ticker) DO UPDATE SET retrieved=excluded.retrieved,data=excluded.data",
+                             (ticker,now().isoformat(),json.dumps(result["snapshot"],allow_nan=False)))
+            counts["fundamentals_updated"]+=1
+        error="; ".join(errors)[:300] if errors else None
+        counts["failures"]+=bool(error)
         with conn:
             conn.execute("INSERT INTO attempts VALUES (?,?,?) ON CONFLICT(ticker) DO UPDATE SET checked=excluded.checked,error=excluded.error",
                          (ticker,now().isoformat(),error))
-        if error and any(x in error.lower() for x in ("rate limit","too many requests","429")):
-            break
-        if stop is not None:
-            if stop.wait(2):
-                break
-        else:
-            time.sleep(2)
     return counts
 
 
-def refresh_once(limit=80, stop=None, db=DB):
+def refresh_once(limit=80, stop=None, db=DB, priority_only=False):
     if not LOCK.acquire(blocking=False):
         return {"state":"already running"}
     try:
@@ -286,14 +292,14 @@ def refresh_once(limit=80, stop=None, db=DB):
             set_state(conn,"sync",{"state":"running","started":now().isoformat()})
             try:
                 requeue_aliases(conn)
-                errors = refresh_catalog(conn)
+                errors = {} if priority_only else refresh_catalog(conn)
                 from myra_app.delivery_nse_reports import refresh_reports
-                reports = refresh_reports(conn, now(), stop=stop)
+                reports = {"downloaded":0,"unavailable":0,"errors":[]} if priority_only else refresh_reports(conn, now(), stop=stop)
                 from myra_app.delivery_watchlist import refresh_news
-                news_updated = refresh_news(conn,stop,limit=25)
+                result = refresh_batch(conn,limit,stop,priority_only=priority_only)
+                news_updated = refresh_news(conn,stop,limit=12 if priority_only else 25)
                 from myra_app.release1_data import refresh_extra
-                refresh_extra(conn,stop,db)
-                result = refresh_batch(conn,limit,stop)
+                refresh_extra(conn,stop,db,priority_only=priority_only)
                 result["official_reports"] = reports
                 result["watchlist_news_updated"] = news_updated
                 try:
@@ -312,14 +318,18 @@ def refresh_once(limit=80, stop=None, db=DB):
 
 
 def worker(stop):
-    """Startup catch-up, then bounded hourly attempts; no promise of daily completeness."""
+    """Priority catch-up between hourly broad scans, bounded by provider cooldown."""
+    last_full=None
     while not stop.is_set():
         try:
-            refresh_once(stop=stop)
+            full=last_full is None or time.monotonic()-last_full>=3600
+            refresh_once(limit=80 if full else 24,stop=stop,priority_only=not full)
+            if full:
+                last_full=time.monotonic()
         except Exception:
             import logging
             logging.getLogger(__name__).exception("Delivery refresh failed")
-        stop.wait(3600)
+        stop.wait(120)
 
 
 def coverage(db=DB):
