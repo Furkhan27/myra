@@ -314,7 +314,12 @@ def refresh_once(limit=80, stop=None, db=DB, priority_only=False):
                     refresh_paper(db)
                 except Exception as exc:
                     result["paper_error"] = str(exc)[:200]
-                result.update(state="partial" if errors or reports["errors"] or result["failures"] or result.get("paper_error") or result.get("provider_cooldown") else "checked",
+                try:
+                    from myra_app.opportunity_monitor import cycle
+                    cycle(db)
+                except Exception as exc:
+                    result["opportunity_error"]=str(exc)[:200]
+                result.update(state="partial" if errors or reports["errors"] or result["failures"] or result.get("paper_error") or result.get("provider_cooldown") or result.get("opportunity_error") else "checked",
                               catalog_errors=errors,finished=now().isoformat())
             except Exception as exc:
                 result = {"state":"error","error":str(exc)[:300],"finished":now().isoformat()}
@@ -333,6 +338,9 @@ def worker(stop):
             refresh_once(limit=80 if full else 24,stop=stop,priority_only=not full)
             if full:
                 last_full=time.monotonic()
+            if not stop.is_set():
+                from myra_app.opportunity_monitor import daily_ai
+                daily_ai()
         except Exception:
             import logging
             logging.getLogger(__name__).exception("Delivery refresh failed")

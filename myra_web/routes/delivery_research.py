@@ -351,3 +351,21 @@ def opportunities(x_vantage_progress: str|None=Header(None)):
     from myra_app.opportunity_engine import screen
     with track(x_vantage_progress,"Early opportunity discovery"):
         return screen()
+
+
+@router.get("/opportunity-monitor")
+def opportunity_monitor():
+    from myra_app.opportunity_monitor import dashboard
+    return dashboard()
+
+@router.post("/opportunity-monitor/settings")
+def opportunity_settings(payload:dict):
+    from myra_app.opportunity_monitor import configure
+    try:return configure(payload)
+    except ValueError as exc:raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+@router.post("/opportunity-monitor/read")
+def opportunity_read():
+    from myra_app.opportunity_monitor import mark_seen
+    mark_seen()
+    return {"status":"ok"}
