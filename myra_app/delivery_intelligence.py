@@ -40,10 +40,16 @@ def bars_for(ticker, db=DB, limit=1260, connections=None):
         rows=tech.execute("""SELECT date,open,high,low,close,volume,delivery_pct
               FROM technical_data WHERE symbol=? ORDER BY date DESC LIMIT ?""",
               (ticker[:-3],limit)).fetchall()
+    from myra_app.vantage_eod2 import recent
+    updated=recent(cache,ticker,limit)
+    # Updated whole adjusted series wins ties against old technical data.
+    local_source="EOD2"
+    if updated and (not rows or updated[-1][0]>=rows[0][0]):
+        rows=list(reversed(updated));local_source="EOD2 local revision"
     vendor=cache.execute("""SELECT date,open,high,low,close,volume,NULL
           FROM prices WHERE ticker=? ORDER BY date DESC LIMIT ?""",(ticker,limit)).fetchall()
     if rows and (not vendor or rows[0][0]>=vendor[0][0]):
-        return list(reversed(rows)),"EOD2"
+        return list(reversed(rows)),local_source
     selected=list(reversed([tuple(r) for r in vendor]))
     # Ratios do not depend on split-adjustment of the price series.
     # Do not join raw traded/delivered share counts to adjusted candles.

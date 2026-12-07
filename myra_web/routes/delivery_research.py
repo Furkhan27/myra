@@ -15,7 +15,8 @@ def status():
     from myra_app.release1_data import coverage
     with closing(market.connect()) as conn:
         extra=coverage(conn)
-    return {**research.status(), "expanded_market": market.coverage(),"release1":extra}
+        local=market.get_state(conn,"eod2_local_sync")
+    return {**research.status(), "expanded_market": market.coverage(),"release1":extra,"local_eod2":local}
 
 
 @router.get("/swing")
@@ -408,3 +409,10 @@ def compare_strategies(payload:dict,x_vantage_progress: str|None=Header(None)):
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
     finally:PORTFOLIO_LOCK.release()
+
+
+@router.post("/data/import-local")
+def import_local_data(x_vantage_progress: str|None=Header(None)):
+    from myra_app.vantage_eod2 import sync
+    with track(x_vantage_progress,"Importing local EOD2 files"):
+        return sync()

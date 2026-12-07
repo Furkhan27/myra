@@ -17,7 +17,12 @@ def history(ticker,tech,cache,db=DB):
     local=tech.execute("""SELECT date,open,high,low,close,volume,delivery_pct FROM technical_data
         WHERE symbol=? ORDER BY date DESC LIMIT 1260""",(ticker[:-3],)).fetchall() if ticker.endswith(".NS") else []
     vendor=cache.execute("SELECT date,open,high,low,close,volume,NULL FROM prices WHERE ticker=? ORDER BY date DESC LIMIT 1260",(ticker,)).fetchall()
-    rows,source=(local,"EOD2") if len(local)>=len(vendor) and local else (vendor,"Yahoo daily cache")
+    from myra_app.vantage_eod2 import recent
+    updated=recent(cache,ticker,1260)
+    if updated and (not local or updated[-1][0]>=local[0][0]):
+        local=list(reversed(updated));local_source="EOD2 local revision"
+    else:local_source="EOD2"
+    rows,source=(local,local_source) if len(local)>=len(vendor) and local else (vendor,"Yahoo daily cache")
     return list(reversed([tuple(r) for r in rows])),source
 
 def signals(rows,idx,start=None,strategy="baseline"):
@@ -153,7 +158,7 @@ def simulate_portfolio(idx,days,cut,candidates,bars,sources,universe,horizon,sto
         for t,p in list(positions.items()):
             bar=q.candle(bars[t].get(d))
             if not bar:
-                return {"version":q.VERSION,"incomplete":True,"warning":f"Missing/invalid candle for open position {t} on {d}; no performance statistics published."}
+                return {"strategy":strategy,"version":q.VERSION,"incomplete":True,"warning":f"Missing/invalid candle for open position {t} on {d}; no performance statistics published."}
             outcome=q.exit_bar(bar,p["stop"],p["target"],i-p["start"]+1>=horizon)
             if outcome:
                 reason,raw=outcome; proceeds=p["qty"]*q.sale(raw,slippage,fee)

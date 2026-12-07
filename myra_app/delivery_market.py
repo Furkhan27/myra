@@ -228,7 +228,7 @@ def refresh_batch(conn, limit=80, stop=None, priority_only=False, only_ticker=No
     from myra_app.paper_delivery import active_tickers
     priority=set(tickers(conn,True)) | set(active_tickers(conn))
     if only_ticker:priority.add(only_ticker)
-    expected=expected_session() if priority else None
+    expected=expected_session()
     known={r["ticker"] for r in candidates}
     candidates.extend({"ticker":t,"exchange":"NSE" if t.endswith(".NS") else "BSE","symbol":t[:-3]}
                       for t in priority if t not in known)
@@ -238,11 +238,25 @@ def refresh_batch(conn, limit=80, stop=None, priority_only=False, only_ticker=No
     missing_retry=(now()-timedelta(hours=2)).isoformat()
     cutoff = (now() - timedelta(hours=22)).isoformat()
     latest={r[0]:r[1] for r in conn.execute("SELECT ticker,MAX(date) FROM prices GROUP BY ticker")}
+    # Avoid per-ticker vendor downloads when a complete local source already covers the session.
+    try:
+        from myra_app.delivery_research import ro,universe
+        # Resolve the DB directory from this connection, including isolated test databases.
+        db=Path(conn.execute("PRAGMA database_list").fetchone()[2]).parent
+        with closing(ro("myra_technical.db",db)) as tech:
+            for sym,d in tech.execute("SELECT symbol,MAX(date) FROM technical_data GROUP BY symbol"):
+                t=sym+".NS";latest[t]=max(latest.get(t,""),d or "")
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='eod2_imports'").fetchone():
+            for t,d in conn.execute("SELECT ticker,latest FROM eod2_imports WHERE rows>0"):
+                latest[t]=max(latest.get(t,""),d)
+        priority |= set(t+".NS" for t in universe(db)) if not priority_only else set()
+    except (sqlite3.Error,OSError):pass
     retry=(now()-timedelta(minutes=30)).isoformat()
     def due(r):
         t=r["ticker"]
         checked=attempts.get(t,"")
         if only_ticker:return t==only_ticker and checked<(now()-timedelta(minutes=15)).isoformat()
+        if expected and latest.get(t,"")>=expected and snapshots.get(t,"")>=(now()-timedelta(days=7)).isoformat():return False
         return (not priority_only or t in priority) and (checked<cutoff or (t in priority and expected and (latest.get(t) or "")<expected and checked<retry) or (t in priority and t in failed and checked<missing_retry and t not in snapshots))
     pending = sorted((r for r in candidates if due(r)),
                      key=lambda r: (r["ticker"] not in priority,attempts.get(r["ticker"], ""),r["exchange"]!="NSE",r["symbol"]))
@@ -254,7 +268,8 @@ def refresh_batch(conn, limit=80, stop=None, priority_only=False, only_ticker=No
         obj=yf.Ticker(provider_ticker(ticker))
         result={"errors":[]}
         try:
-            result["bars"]=extract_bars(obj.history(period="1y",interval="1d",auto_adjust=False,actions=False,timeout=20))
+            if only_ticker or not expected or latest.get(ticker,"")<expected:
+                result["bars"]=extract_bars(obj.history(period="1y",interval="1d",auto_adjust=False,actions=False,timeout=20))
         except Exception as exc:
             result["errors"].append("Prices: "+str(exc)[:220])
         from myra_app.provider_batch import rate_limited
@@ -336,12 +351,15 @@ def refresh_once(limit=80, stop=None, db=DB, priority_only=False):
 
 
 def worker(stop):
-    """Priority catch-up between hourly broad scans, bounded by provider cooldown."""
+    """Prioritize local histories and NIFTY 500; bounded provider cooldown."""
     last_full=None
     while not stop.is_set():
         try:
-            full=last_full is None or time.monotonic()-last_full>=3600
-            refresh_once(limit=80 if full else 24,stop=stop,priority_only=not full)
+            full=last_full is None or time.monotonic()-last_full>=900
+            if full:
+                from myra_app.vantage_eod2 import sync
+                sync(stop=stop)
+            refresh_once(limit=60 if full else 24,stop=stop,priority_only=not full)
             if full:
                 last_full=time.monotonic()
             if not stop.is_set():
