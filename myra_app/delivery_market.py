@@ -220,13 +220,14 @@ def requeue_aliases(conn):
                          (key,json.dumps(vendor)))
 
 
-def refresh_batch(conn, limit=80, stop=None, priority_only=False):
+def refresh_batch(conn, limit=80, stop=None, priority_only=False, only_ticker=None):
     import yfinance as yf
     from myra_app.provider_batch import waves,cooling
     candidates = eligible(conn)
     from myra_app.delivery_watchlist import tickers, expected_session
     from myra_app.paper_delivery import active_tickers
     priority=set(tickers(conn,True)) | set(active_tickers(conn))
+    if only_ticker:priority.add(only_ticker)
     expected=expected_session() if priority else None
     known={r["ticker"] for r in candidates}
     candidates.extend({"ticker":t,"exchange":"NSE" if t.endswith(".NS") else "BSE","symbol":t[:-3]}
@@ -241,6 +242,7 @@ def refresh_batch(conn, limit=80, stop=None, priority_only=False):
     def due(r):
         t=r["ticker"]
         checked=attempts.get(t,"")
+        if only_ticker:return t==only_ticker and checked<(now()-timedelta(minutes=15)).isoformat()
         return (not priority_only or t in priority) and (checked<cutoff or (t in priority and expected and (latest.get(t) or "")<expected and checked<retry) or (t in priority and t in failed and checked<missing_retry and t not in snapshots))
     pending = sorted((r for r in candidates if due(r)),
                      key=lambda r: (r["ticker"] not in priority,attempts.get(r["ticker"], ""),r["exchange"]!="NSE",r["symbol"]))
@@ -256,7 +258,7 @@ def refresh_batch(conn, limit=80, stop=None, priority_only=False):
         except Exception as exc:
             result["errors"].append("Prices: "+str(exc)[:220])
         from myra_app.provider_batch import rate_limited
-        if snaps.get(ticker,"")<snap_cutoff and not any(rate_limited(x) for x in result["errors"]):
+        if (only_ticker or snaps.get(ticker,"")<snap_cutoff) and not any(rate_limited(x) for x in result["errors"]):
             try:
                 data=snapshot(obj.info)
                 data["report_period"]=None
@@ -306,6 +308,10 @@ def refresh_once(limit=80, stop=None, db=DB, priority_only=False):
                 refresh_extra(conn,stop,db,priority_only=priority_only)
                 from myra_app.provider_batch import cooling
                 result["provider_cooldown"]=cooling()
+                if not priority_only:
+                    from myra_app.bse_daily_quotes import refresh as refresh_bse
+                    from myra_app.delivery_watchlist import expected_session
+                    refresh_bse(conn,expected_session(),now())
                 result["official_reports"] = reports
                 result["priority_only"]=priority_only
                 result["watchlist_news_updated"] = news_updated

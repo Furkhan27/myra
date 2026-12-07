@@ -145,10 +145,11 @@ def refresh(ticker,db=DB):
         errors["news"]=str(exc)[:200]
     # Currency and actual period explicitly displayed, never imply audited statements.
     # Retain the prior entire snapshot if all statement retrievals failed or were empty.
-    if not any(output["statements"].values()) and not any(output["quarterly_statements"].values()):
-        previous=read_cached(ticker,db)
-        if previous:
-            raise ValueError("No usable financial statements returned; previous evidence retained.")
+    previous=read_cached(ticker,db)
+    if previous and any(previous.get("statements",{}).get(k) and not output["statements"].get(k) for k in STATEMENT_FIELDS):
+        raise ValueError("Annual statement retrieval incomplete; previous entire evidence retained.")
+    if not any(output["statements"].values()) and not any(output["quarterly_statements"].values()) and previous:
+        raise ValueError("No usable financial statements returned; previous evidence retained.")
     report(97,"Saving public evidence")
     stamp=market.now().isoformat()
     with closing(market.connect(db)) as conn:

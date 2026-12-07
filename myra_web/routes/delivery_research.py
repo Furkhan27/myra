@@ -369,3 +369,15 @@ def opportunity_read():
     from myra_app.opportunity_monitor import mark_seen
     mark_seen()
     return {"status":"ok"}
+
+
+@router.post("/recover-stock")
+def recover_stock(payload:dict,x_vantage_progress: str|None=Header(None)):
+    from myra_app.targeted_recovery import recover
+    from myra_app.delivery_evidence import TICKER
+    t=str(payload.get("ticker","")).upper()
+    if not TICKER.fullmatch(t):raise HTTPException(status_code=422,detail="Invalid public ticker.")
+    try:
+        with track(x_vantage_progress,"Retry missing company evidence"):
+            return recover(t)
+    except ValueError as exc:raise HTTPException(status_code=422,detail=str(exc)) from exc

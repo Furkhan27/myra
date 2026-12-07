@@ -67,8 +67,7 @@ def evaluate(rows,idx,expected,filings=()):
       "accumulation":{"Price stable over five sessions":abs(ret5)<=3,"Volume at least 1.3× prior average":vr>=1.3,"Close in upper portion of daily range":c>=ls[-1]+.65*(hs[-1]-ls[-1]),"Not far below SMA50":c>=ma50*.97},
       "reversal":{"Correction from prior high":-18<=drawdown<=-5,"Recent reclaim of five-day average":c>mean(cs[-5:]) and cs[-2]<=mean(cs[-6:-1]),"Higher close":c>cs[-2],"Not severely below SMA50":c>=ma50*.90},
     }
-    if delivery_change is not None:
-        rules["accumulation"]["Delivery percentage not deteriorating"]=delivery_change>=0
+    # Delivery is corroborating evidence only: same price gates across NSE/BSE and historical sources.
     # Catalyst is a contemporaneous filing review, not an inferred positive news event.
     # Only announcements dated on/before signal session, within past seven calendar days.
     recent=[]
@@ -91,6 +90,7 @@ def evaluate(rows,idx,expected,filings=()):
         # Prefer tighter risk, compression and modest extension over large past gains.
         score=round(100-5*((c-stop)/c*100)-2*max(ext,0)-max(ret5,0)-2*max(compression-1,0),2)
         result["matches"].append({"strategy":key,"label":STRATEGIES[key],"rank":score,"reference_entry":round(c,2),"reference_stop":round(stop,2),"reference_target":round(target,2),"risk_pct":round((c-stop)/c*100,2),"reward_risk":2,"trigger":round(high,2) if key=="prebreakout" else None,"reasons":list(conditions),"filings":recent if key=="catalyst" else [],"note":"Illustrative close-based reference; backtests enter next open with fixed exits. No execution or forecast."})
+    result["risk_distance_pct"]=round((c-(min(ls[-5:])-.25*atr))/c*100,2)
     result["matches"].sort(key=lambda m:(-m["rank"],m["strategy"]))
     result["status"]="Early setup to review" if result["matches"] else "No qualifying setup"
     return result

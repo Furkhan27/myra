@@ -136,7 +136,15 @@ def dashboard(db=DB,expected=None):
             assessment.update(describe_gaps(price_date,expected,technical,f,medians.get(f.get("sector")),extra,now))
             news=cache.execute("SELECT retrieved,headlines,error,checked FROM watch_news WHERE ticker=?",(ticker,)).fetchone()
             attempt=cache.execute("SELECT checked,error FROM attempts WHERE ticker=?",(ticker,)).fetchone()
-            rows.append({**extra,"provider_ticker":market.provider_ticker(ticker),"ticker":ticker,"group_ids":memberships.get(ticker,[]),"symbol":ticker[:-3],"price_date":price_date,
+            quote=None
+            if ticker.endswith(".BO"):
+                from myra_app.bse_daily_quotes import quote as bse_quote
+                quote=bse_quote(cache,ticker)
+            else:
+                r=cache.execute("SELECT date,close FROM nse_delivery WHERE symbol=? ORDER BY date DESC LIMIT 1",(ticker[:-3],)).fetchone()
+                if r:quote={"date":r[0],"close":r[1],"source":"Official NSE daily close"}
+            if quote and price_date and quote["date"]<price_date:quote=None
+            rows.append({**extra,"official_quote":quote,"provider_ticker":market.provider_ticker(ticker),"ticker":ticker,"group_ids":memberships.get(ticker,[]),"symbol":ticker[:-3],"price_date":price_date,
                 "price_source":source,"last_close":core.positive(bars[-1][4]) if bars else None,"technical":technical,
                 "fundamentals":{k:core.finite(f.get(k)) for k in ("roe","sales_growth","profit_growth","pe","debt_to_equity")},
                 "sector":f.get("sector"),"fundamentals_date":f.get("last_updated"),
@@ -145,7 +153,7 @@ def dashboard(db=DB,expected=None):
                 "news_checked":news[3] if news else None,"price_checked":attempt[0] if attempt else None,
                 "price_error":attempt[1] if attempt else None,**assessment})
         enabled=market.get_state(cache,"watch_monitor",False)
-    rows.sort(key=lambda r:(r["swing_status"]!="Review swing setup",r["long_status"]!="Review long-term quality",r["ticker"]))
+    rows.sort(key=lambda r:(not bool(r.get("opportunity",{}).get("matches")),r["long_status"]!="Review long-term quality",r["ticker"]))
     return {"expected_session":expected,"generated":now.isoformat(),"monitoring":enabled,
             "worker_enabled":__import__("os").getenv("MYRA_DELIVERY_AUTO_SYNC")=="1",
             "groups":lists,"rows":rows,"notes":"Provisional research filters, not buy/sell signals. Prices must match the expected completed session. Missing data is not a positive signal. Financial snapshots and headlines are unverified secondary-source information."}

@@ -171,13 +171,14 @@ def walk_forward(ticker,fee=.2,slippage=.1,db=DB,strategy='baseline'):
 def walk_windows(rows,idx,days,source,fee,slippage,strategy='baseline'):
     """Rolling 252-session selection, nonoverlapping 63-session forward tests."""
     folds=[]; combined=[]
+    extra=() if strategy=='baseline' else (strategy,)
     starts=list(range(252,len(days)-62,63))
     for j,start in enumerate(starts):
         report(5+int(90*j/max(1,len(starts))),"Walk-forward validation",f"Window {j+1}/{len(starts)}")
         train_start=start-252
         choices=[]
         for horizon,stop,target in WALK_GRID:
-            trades,missing=sample(rows,idx,days,train_start,start,horizon,stop,target,fee,slippage,strategy)
+            trades,missing=sample(rows,idx,days,train_start,start,horizon,stop,target,fee,slippage,*extra)
             s=q.stats(trades)
             if s["trades"]>=10 and missing==0:
                 choices.append((s["mean_net_pct"],horizon,stop,target,s))
@@ -192,7 +193,7 @@ def walk_windows(rows,idx,days,source,fee,slippage,strategy='baseline'):
         if best[0]<=0:
             folds.append({**base,"status":"No positive training mean","training":training})
             continue
-        out,missing=sample(rows,idx,days,start,start+63,horizon,stop,target,fee,slippage,strategy)
+        out,missing=sample(rows,idx,days,start,start+63,horizon,stop,target,fee,slippage,*extra)
         combined.extend(out)
         folds.append({**base,"status":"Tested","horizon":horizon,"stop":stop,"target":target,
                       "training":training,"forward":q.stats(out),"missing_windows":missing})
