@@ -17,13 +17,13 @@ def candle(date,values):
             "volume":v if v is not None and v>=0 else None}
 
 def daily(ticker,db=core.DB):
-    rows,source=intel.bars_for(ticker,db,1260)
+    rows,source=intel.bars_for(ticker,db,20000)
     result=[r for row in rows if (r:=candle(row[0],row[1:6])) is not None]
     return {"history":result,"source":source,"interval":"1d",
             "note":"Stored daily OHLC; prices may be split-adjusted. One price series, no provider splicing."}
 
 def intraday(ticker):
-    # Only called on explicit 1D selection. Never used by signals/backtests.
+    # Only called on explicit 1D/5D selection. Never used by signals/backtests.
     with _lock:
         cached=_cache.get(ticker)
         if cached and monotonic()-cached[0]<300:return cached[1]
@@ -48,9 +48,11 @@ def intraday(ticker):
     if not rows:
         raise ValueError("No usable completed 5-minute candles returned for this security.")
     latest=max(r["date"][:10] for r in rows)
-    rows=sorted({r["date"]:r for r in rows if r["date"][:10]==latest}.values(),key=lambda r:r["date"])
+    rows=sorted({r["date"]:r for r in rows}.values(),key=lambda r:r["date"])
+    sessions=sorted({r["date"][:10] for r in rows})[-5:]
+    rows=[r for r in rows if r["date"][:10] in sessions]
     result={"history":rows,"source":"Yahoo Finance · 5-minute","interval":"5m","session":latest,
-            "note":"Latest available session, IST. Delayed or incomplete provider data; not a live quote. Chart-only."}
+            "note":"Latest available sessions, IST. Delayed or incomplete provider data; not a live quote. Chart-only."}
     with _lock:
         _cache[ticker]=(monotonic(),result)
         if len(_cache)>64:
