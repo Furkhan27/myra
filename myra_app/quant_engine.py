@@ -50,6 +50,7 @@ def split_sessions(idx):
     return days,int(len(days)*.7)
 
 def sample(rows,idx,days,start,end,horizon,stop,target,fee,slippage,strategy='baseline'):
+    from myra_app.opportunity_rules import entry_allowed
     lookup={r[0]:r for r in rows}
     sig=signals(rows,idx,strategy=strategy)
     trades=[]; missing=0; i=start
@@ -57,6 +58,8 @@ def sample(rows,idx,days,start,end,horizon,stop,target,fee,slippage,strategy='ba
         if days[i] not in sig:
             i+=1;continue
         window=[lookup.get(d) for d in days[i+1:i+1+horizon]]
+        if strategy!='baseline' and q.candle(window[0]) and not entry_allowed(lookup[days[i]][4],window[0][1]):
+            i+=1;continue
         result=q.trade(window,horizon,stop,target,fee,slippage)
         if result is None:
             missing+=1;i+=1;continue
@@ -107,6 +110,8 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
             for d,score in signals(rows,idx,days[cut],strategy).items():
                 if d>=days[cut]:
                     candidates[d].append((score,t))
+    from myra_app.opportunity_rules import entry_allowed
+    gap_skips=0
     cash=capital; positions={}; trades=[]; curve=[{'date':days[cut],'equity':round(capital,2)}]; peak=capital; dd=0; skipped=0
     for i in range(cut+1,len(days)):
         report(70+int(27*(i-cut-1)/max(1,len(days)-cut-1)),"Simulating cash portfolio",f"{i-cut}/{len(days)-cut-1} sessions")
@@ -119,6 +124,8 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
                 bar=q.candle(bars[t].get(d))
                 if not bar:
                     skipped+=1;continue
+                if strategy!='baseline' and not entry_allowed(bars[t][prior][4],bar[0]):
+                    gap_skips+=1;continue
                 buy,lo,hi=q.enter(bar,stop,target,slippage)
                 unit=q.cost(buy,fee)
                 loss=unit-q.sale(lo,slippage,fee)
@@ -146,8 +153,8 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
     return {"strategy":strategy,"version":q.VERSION if strategy=="baseline" else "r3-early-opportunities-v1/"+strategy,"start":days[cut],"end":days[-1],"universe":len(universe),"loaded":len(bars),
             "sources":dict(sources),"capital":capital,"final_equity":round(cash,2),"net_return_pct":round((cash/capital-1)*100,3),
             "max_drawdown_pct":round(dd,3),"benchmark_return_pct":round((idx[days[-1]]/idx[days[cut]]-1)*100,3),
-            "stats":q.stats(trades),"skipped_missing_entry":skipped,"curve":curve,"recent_trades":trades[-30:],
-            "warning":"Benchmark and strategy chart anchored to initial capital at signal-day close. Current NIFTY 500 membership, not historical membership. Fixed risk on initial cash, no leverage, no same-day cash reuse, estimated symmetric costs; index is price-only close-to-close. This historical holdout is not prospective validation."}
+            "stats":q.stats(trades),"skipped_missing_entry":skipped,"skipped_entry_gaps":gap_skips,"curve":curve,"recent_trades":trades[-30:],
+            "warning":("Experimental opening gaps beyond ±3% from signal close are skipped. " if strategy!="baseline" else "")+"Benchmark and strategy chart anchored to initial capital at signal-day close. Current NIFTY 500 membership, not historical membership. Fixed risk on initial cash, no leverage, no same-day cash reuse, estimated symmetric costs; index is price-only close-to-close. This historical holdout is not prospective validation."}
 
 
 # Predeclared alternatives, not a search over arbitrary user-selected thresholds.

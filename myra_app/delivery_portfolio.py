@@ -63,9 +63,19 @@ def portfolio(db=core.DB):
             bars,source=bars_for(ticker,db,2,(tech,cache))
             if bars:
                 quotes[ticker]={"close":bars[-1][4],"date":bars[-1][0],"source":source}
+            if ticker.endswith(".BO"):
+                from myra_app.bse_daily_quotes import quote
+                official=quote(cache,ticker)
+                if official and (ticker not in quotes or official["date"]>=quotes[ticker]["date"]):quotes[ticker]=official
             if ticker.endswith(".NS"):
                 row=cache.execute("SELECT date,close FROM nse_delivery WHERE symbol=? ORDER BY date DESC LIMIT 1",
                                   (ticker[:-3],)).fetchone()
                 if row and (ticker not in quotes or row[0]>=quotes[ticker]["date"]):
                     quotes[ticker]={"close":row[1],"date":row[0],"source":"Official NSE report"}
-    return value_holdings(holdings,quotes)
+    result=value_holdings(holdings,quotes)
+    from myra_app.delivery_watchlist import expected_session
+    expected=expected_session()
+    result["expected_session"]=expected
+    result["stale_or_missing"]=sum(h["price_date"]!=expected or not expected for h in result["holdings"])
+    result["largest_weight_pct"]=max((h["weight_pct"] for h in result["holdings"] if h["weight_pct"] is not None),default=None)
+    return result

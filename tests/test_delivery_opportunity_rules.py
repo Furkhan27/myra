@@ -1,6 +1,6 @@
 import unittest
 from datetime import date,timedelta
-from myra_app.opportunity_rules import evaluate,regime
+from myra_app.opportunity_rules import evaluate,regime,entry_allowed
 
 def fixture():
     rows=[]
@@ -34,3 +34,8 @@ class OpportunityTests(unittest.TestCase):
         rows,idx=fixture()
         a=evaluate(rows,idx,rows[-1][0],[{"kind":"announcement","date":"2099-01-01","title":"Order award"}])
         self.assertNotIn("catalyst",[m["strategy"] for m in a["matches"]])
+
+    def test_opening_gap_guard(self):
+        self.assertTrue(entry_allowed(100,102))
+        self.assertFalse(entry_allowed(100,104))
+        self.assertFalse(entry_allowed(100,96))

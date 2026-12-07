@@ -9,6 +9,10 @@ STRATEGIES={"prebreakout":"Pre-breakout","pullback":"Pullback","accumulation":"A
 PRICE_STRATEGIES=tuple(k for k in STRATEGIES if k!="catalyst")
 def pct(a,b):
     return (a/b-1)*100
+def entry_allowed(signal_close,entry_open):
+    """Avoid chasing opening gaps; applies only to experimental simulation."""
+    return bool(signal_close and entry_open and abs(pct(entry_open,signal_close))<=3)
+
 def regime(idx,as_of):
     values=[v for d,v in sorted(idx.items()) if d<=as_of and isinstance(v,(int,float)) and isfinite(v) and v>0] if as_of else []
     if len(values)<50 or as_of not in idx:return {"label":"Unknown","return20":None}

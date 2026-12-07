@@ -5,12 +5,12 @@ from datetime import timedelta
 from threading import Lock
 from myra_app import delivery_market as market,delivery_research as core,delivery_intelligence as intel,release1_data as data,quant_rules as q
 from myra_app.opportunity_engine import screen
-from myra_app.opportunity_rules import VERSION
+from myra_app.opportunity_rules import VERSION,entry_allowed
 from myra_app.watchlist_store import write
 
 DB=core.DB
 LOCK=Lock()
-DEFAULT={"shadow":False,"ai_ticker":None}
+DEFAULT={"shadow":False,"ai_ticker":None,"provider":None,"model":None}
 def init(c):
     c.executescript("""
     CREATE TABLE IF NOT EXISTS r3_alerts(id TEXT PRIMARY KEY, day TEXT NOT NULL, ticker TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
@@ -24,6 +24,7 @@ def configure(payload,db=DB):
     shadow=payload.get("shadow",False)
     if not isinstance(shadow,bool):raise ValueError("Invalid experiment setting")
     t=payload.get("ai_ticker")
+    p=m=None
     if t is not None:
         good,bad=parse_symbols(str(t))
         if len(good)!=1 or bad or payload.get("consent") is not True:
@@ -35,7 +36,7 @@ def configure(payload,db=DB):
         t=good[0]
     with closing(market.connect(db)) as c:
         init(c)
-        market.set_state(c,"r3_settings",{"shadow":shadow,"ai_ticker":t})
+        market.set_state(c,"r3_settings",{"shadow":shadow,"ai_ticker":t,"provider":p,"model":m})
     return {"shadow":shadow,"ai_ticker":t}
 def alert(c,ident,day,ticker,kind,message):
     c.execute("INSERT OR IGNORE INTO r3_alerts(id,day,ticker,kind,message) VALUES (?,?,?,?,?)",(ident,day,ticker,kind,message[:600]))
@@ -44,6 +45,9 @@ def advance_experiment(record,rows,source,days):
     eligible=[d for d in days if d>record["created"][:10]]
     if len(eligible)<5:return None,"Awaiting five completed future sessions"
     lookup={r[0]:r for r in rows}
+    signal=lookup.get(record.get("signal_date"))
+    first=q.candle(lookup.get(eligible[0]))
+    if signal and first and not entry_allowed(signal[4],first[0]):return {"skipped":True,"reason":"opening_gap"},None
     outcome=q.trade([lookup.get(d) for d in eligible[:5]],5,3,6,.2,.1)
     if outcome is None:return None,"Missing or invalid candle; no substituted entry"
     return outcome,None
@@ -75,7 +79,7 @@ def cycle(db=DB):
             with write(c):
                 for p,outcome,note in completed:
                     c.execute("UPDATE r3_experiments SET status=?,result=? WHERE ticker=? AND strategy=? AND signal_date=?",
-                        ("closed" if outcome else "pending",json.dumps(outcome or {"note":note}),p["ticker"],p["strategy"],p["signal_date"]))
+                        ("skipped" if outcome and outcome.get("skipped") else "closed" if outcome else "pending",json.dumps(outcome or {"note":note}),p["ticker"],p["strategy"],p["signal_date"]))
                 if snapshot and market.get_state(c,"watch_monitor",False):
                     cfg=settings(c)
                     used=c.execute("SELECT COUNT(*) FROM r3_experiments WHERE substr(created,1,10)=?",(today,)).fetchone()[0]
@@ -85,7 +89,7 @@ def cycle(db=DB):
                         for m in row["matches"]:
                             k=m["strategy"]
                             alert(c,f"setup:{expected}:{t}:{k}",expected,t,"setup",m["label"]+" — experimental setup to review")
-                            if cfg["shadow"] and k!="catalyst" and used<5 and total<2000:
+                            if cfg["shadow"] and expected==today and k!="catalyst" and used<5 and total<2000:
                                 exists=c.execute("SELECT 1 FROM r3_experiments WHERE ticker=? AND strategy=? AND status='pending'",(t,k)).fetchone()
                                 if not exists:
                                     n=c.execute("INSERT OR IGNORE INTO r3_experiments VALUES (?,?,?,?,?,'pending',NULL)",(t,k,expected,market.now().isoformat(),row["source"])).rowcount
@@ -118,8 +122,9 @@ def daily_ai(db=DB):
     day=market.now().date().isoformat()
     with closing(market.connect(db)) as c:
         init(c)
-        t=settings(c)["ai_ticker"]
-        if not t:return
+        cfg=settings(c)
+        t=cfg["ai_ticker"]
+        if not t or not market.get_state(c,"watch_monitor",False) or cfg["provider"]!=p or cfg["model"]!=m:return
         with write(c):
             n=c.execute("INSERT OR IGNORE INTO r3_daily_ai VALUES (?,?,'running',NULL)",(day,t)).rowcount
     if not n:return
@@ -144,7 +149,7 @@ def dashboard(db=DB):
         ai=c.execute("SELECT * FROM r3_daily_ai ORDER BY day DESC LIMIT 1").fetchone()
         return {"settings":settings(c),"brief":market.get_state(c,"r3_brief"),"alerts":[dict(r) for r in c.execute("SELECT * FROM r3_alerts ORDER BY seen,day DESC,id LIMIT 50")],
           "experiments":experiments,"results":{k:q.stats(v) for k,v in summaries.items()},"ai":{**dict(ai),"payload":json.loads(ai["payload"]) if ai["payload"] else None} if ai else None,
-          "note":"Independent virtual experiments, not a cash portfolio. Fixed 5 sessions, 3% stop, 6% target, 0.2% cost and 0.1% slippage per side. At most five new experiments per day. No backdated entries, no real orders."}
+          "note":"Independent virtual experiments, not a cash portfolio. Fixed 5 sessions, 3% stop, 6% target, 0.2% cost and 0.1% slippage per side. At most five new experiments per completed signal day. Opening gaps beyond ±3% skipped. No backdated entries, no real orders."}
 def mark_seen(db=DB):
     with closing(market.connect(db)) as c:
         init(c)
