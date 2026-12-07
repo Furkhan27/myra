@@ -13,6 +13,9 @@ def describe_gaps(price_date,expected,technical,fundamental,sector_pe,extra,now)
     swing=extra.get("swing_analysis") or {}
     trends=extra.get("financial_analysis") or {}
     p=[]
+    identity=extra.get("identity") or {}
+    if identity.get("status") in ("Inactive in catalog","Symbol not verified"):
+        p.append(identity["status"])
     if not price_date:
         p.append("No daily prices available")
     elif not expected or price_date!=expected:
@@ -21,6 +24,8 @@ def describe_gaps(price_date,expected,technical,fundamental,sector_pe,extra,now)
         p.append("Insufficient history for technical averages")
     p.extend(r["label"] for r in swing.get("checks",[]) if r.get("passed") is None)
     q=[]
+    if identity.get("status") in ("Inactive in catalog","Symbol not verified"):
+        q.append(identity["status"])
     if not f.get("last_updated") or str(f["last_updated"])[:10]<(now.date()-timedelta(days=45)).isoformat():
         q.append("Fundamental snapshot missing or stale")
     labels={"roe":"Return on equity","sales_growth":"Revenue growth","profit_growth":"Earnings growth","pe":"P/E ratio","eps":"Earnings per share"}

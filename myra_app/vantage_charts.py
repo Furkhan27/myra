@@ -22,16 +22,30 @@ def daily(ticker,db=core.DB):
     return {"history":result,"source":source,"interval":"1d",
             "note":"Stored daily OHLC; prices may be split-adjusted. One price series, no provider splicing."}
 
-def intraday(ticker):
-    # Only called on explicit 1D/5D selection. Never used by signals/backtests.
+def intraday(ticker,automatic=False):
+    # Chart-only. Opening a stock can auto-fetch online; offline requires explicit selection.
+    import os
+    from myra_app.provider_batch import cooling,rate_limited,cool_down
     with _lock:
         cached=_cache.get(ticker)
-        if cached and monotonic()-cached[0]<300:return cached[1]
+        if cached and monotonic()-cached[0]<60:return cached[1]
+    if automatic and os.getenv("MYRA_DELIVERY_AUTO_SYNC")!="1":
+        if cached:
+            return {**cached[1],"note":"Offline mode: last cached intraday data."}
+        raise ValueError("Offline mode: select 1D again to request public intraday prices, or choose a stored daily range.")
+    if cooling():
+        if cached:
+            return {**cached[1],"note":"Provider cooldown: showing last cached intraday prices."}
+        raise ValueError("Public data provider is cooling down after a rate limit; use a stored daily range.")
     import yfinance as yf
     report(10,"Requesting 5-minute prices","Waiting for the public provider")
     try:
         frame=yf.Ticker(market.provider_ticker(ticker)).history(period="5d",interval="5m",auto_adjust=False,actions=False,timeout=20)
     except Exception as exc:
+        if rate_limited(exc):
+            cool_down()
+        if cached:
+            return {**cached[1],"note":"Provider unavailable: last cached intraday data."}
         raise ValueError("Intraday provider unavailable; use daily ranges.") from exc
     report(75,"Validating intraday candles")
     rows=[]

@@ -12,6 +12,7 @@ const percent=(v:number|null)=>v===null?'—':signed(v)+'%';
 export function VantageChart({history=EMPTY,ticker,equity=false,source,title}: {history?:Bar[];ticker?:string;equity?:boolean;source?:string;title?:string}){
   const [range,setRange]=useState(equity?'MAX':ticker?'1D':'3M'),[mode,setMode]=useState<'line'|'candles'>('line'),[hover,setHover]=useState<number|null>(null);
   const [daily,setDaily]=useState<Feed|null>(null),[minute,setMinute]=useState<Feed|null>(null),[dailyError,setDailyError]=useState(''),[minuteError,setMinuteError]=useState(''),[dailyLoading,setDailyLoading]=useState(false),[minuteLoading,setMinuteLoading]=useState(false);
+  const [minuteRequest,setMinuteRequest]=useState(0);
   const [expanded,setExpanded]=useState(false),[volume,setVolume]=useState(false),[zoom,setZoom]=useState<{start:number;end:number}|null>(null);
   const [comparison,setComparison]=useState<{start:number;end:number}|null>(null),[dimensions,setDimensions]=useState({w:760,h:320});
   const plotRef=useRef<HTMLDivElement>(null),dialogRef=useRef<HTMLDialogElement>(null),expandRef=useRef<HTMLButtonElement>(null),restoreFocus=useRef(false),drag=useRef<number|null>(null);
@@ -26,10 +27,21 @@ export function VantageChart({history=EMPTY,ticker,equity=false,source,title}: {
   },[ticker]);
   useEffect(()=>{
     if(!ticker||!intraday)return;
-    const c=new AbortController();setMinuteLoading(true);setMinuteError('');setMinute(null);
-    api('chart?ticker='+encodeURIComponent(ticker)+'&interval=5m',{signal:c.signal}).then(d=>{if(!c.signal.aborted)setMinute(d)}).catch(e=>{if(!c.signal.aborted)setMinuteError(String(e.message||e))}).finally(()=>{if(!c.signal.aborted)setMinuteLoading(false)});
-    return()=>c.abort();
-  },[intraday,ticker]);
+    const c=new AbortController();let inFlight=false,first=true;
+    const load=async()=>{
+      if(inFlight||c.signal.aborted)return;
+      inFlight=true;
+      if(first)setMinuteLoading(true);
+      try{
+        const d=await api('chart?ticker='+encodeURIComponent(ticker)+'&interval=5m&automatic='+String(!first||minuteRequest===0),{signal:c.signal});
+        if(!c.signal.aborted){setMinute(d);setMinuteError('')}
+      }catch(e:any){if(!c.signal.aborted)setMinuteError(String(e.message||e))}
+      finally{inFlight=false;first=false;if(!c.signal.aborted)setMinuteLoading(false)}
+    };
+    void load();
+    const timer=window.setInterval(load,60000);
+    return()=>{c.abort();window.clearInterval(timer)};
+  },[intraday,ticker,minuteRequest]);
   useEffect(()=>{
     const el=plotRef.current;
     if(!el)return;
@@ -80,7 +92,7 @@ export function VantageChart({history=EMPTY,ticker,equity=false,source,title}: {
   const down=(e:PointerEvent<SVGSVGElement>)=>{if(!n)return;const i=pointAt(e);setHover(i);setComparison(null);if(e.pointerType==='mouse'&&e.button===0){drag.current=i;e.currentTarget.setPointerCapture(e.pointerId)}};
   const up=(e:PointerEvent<SVGSVGElement>)=>{if(drag.current!==null){const i=pointAt(e);if(i===drag.current)setComparison(null);else setComparison({start:drag.current,end:i});drag.current=null;if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)}};
   function clearSelection(){drag.current=null;setHover(null);setComparison(null)}
-  function pick(r:string){if(r===range)return;clearSelection();setZoom(null);setRange(r)}
+  function pick(r:string){if(ticker&&(r==='1D'||r==='5D'))setMinuteRequest(v=>v+1);if(r===range)return;clearSelection();setZoom(null);setRange(r)}
   function adjustZoom(factor:number){if(full.length<3)return;const current=end-start,length=Math.max(3,Math.min(full.length,Math.round(current*factor))),middle=start+current/2;const s=Math.max(0,Math.min(full.length-length,Math.round(middle-length/2)));setZoom(length===full.length?null:{start:s,end:s+length});clearSelection()}
   function pan(direction:number){const length=end-start,s=Math.max(0,Math.min(full.length-length,start+direction*Math.max(1,Math.floor(length/3))));setZoom({start:s,end:s+length});clearSelection()}
   const tickCount=Math.min(n,Math.max(2,Math.floor((right-left)/(intraday?100:91))));

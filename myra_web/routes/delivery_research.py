@@ -335,12 +335,12 @@ async def request_progress(ident: str):
 
 @router.get("/chart")
 def chart(ticker: str=Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),
-          interval: str="1d",x_vantage_progress: str|None=Header(None)):
+          interval: str="1d",automatic: bool=False,x_vantage_progress: str|None=Header(None)):
     from myra_app.vantage_charts import daily,intraday
     if interval not in ("1d","5m"):
         raise HTTPException(status_code=422,detail="Use daily or 5-minute candles.")
     try:
         with track(x_vantage_progress,"Loading chart"):
-            return daily(ticker.upper()) if interval=="1d" else intraday(ticker.upper())
+            return daily(ticker.upper()) if interval=="1d" else intraday(ticker.upper(),automatic=automatic)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc

@@ -222,7 +222,7 @@ def requeue_aliases(conn):
 
 def refresh_batch(conn, limit=80, stop=None, priority_only=False):
     import yfinance as yf
-    from myra_app.provider_batch import waves
+    from myra_app.provider_batch import waves,cooling
     candidates = eligible(conn)
     from myra_app.delivery_watchlist import tickers, expected_session
     from myra_app.paper_delivery import active_tickers
@@ -232,13 +232,16 @@ def refresh_batch(conn, limit=80, stop=None, priority_only=False):
     candidates.extend({"ticker":t,"exchange":"NSE" if t.endswith(".NS") else "BSE","symbol":t[:-3]}
                       for t in priority if t not in known)
     attempts = {r["ticker"]:r["checked"] for r in conn.execute("SELECT ticker,checked FROM attempts")}
+    failed={r[0] for r in conn.execute("SELECT ticker FROM attempts WHERE error IS NOT NULL")}
+    snapshots={r[0]:r[1] for r in conn.execute("SELECT ticker,retrieved FROM snapshots")}
+    missing_retry=(now()-timedelta(hours=2)).isoformat()
     cutoff = (now() - timedelta(hours=22)).isoformat()
     latest={r[0]:r[1] for r in conn.execute("SELECT ticker,MAX(date) FROM prices GROUP BY ticker")}
     retry=(now()-timedelta(minutes=30)).isoformat()
     def due(r):
         t=r["ticker"]
         checked=attempts.get(t,"")
-        return (not priority_only or t in priority) and (checked<cutoff or (t in priority and expected and (latest.get(t) or "")<expected and checked<retry))
+        return (not priority_only or t in priority) and (checked<cutoff or (t in priority and expected and (latest.get(t) or "")<expected and checked<retry) or (t in priority and t in failed and checked<missing_retry and t not in snapshots))
     pending = sorted((r for r in candidates if due(r)),
                      key=lambda r: (r["ticker"] not in priority,attempts.get(r["ticker"], ""),r["exchange"]!="NSE",r["symbol"]))
     snaps={r[0]:r[1] for r in conn.execute("SELECT ticker,retrieved FROM snapshots")}
@@ -281,6 +284,7 @@ def refresh_batch(conn, limit=80, stop=None, priority_only=False):
         with conn:
             conn.execute("INSERT INTO attempts VALUES (?,?,?) ON CONFLICT(ticker) DO UPDATE SET checked=excluded.checked,error=excluded.error",
                          (ticker,now().isoformat(),error))
+    counts["provider_cooldown"]=cooling()
     return counts
 
 
@@ -300,14 +304,17 @@ def refresh_once(limit=80, stop=None, db=DB, priority_only=False):
                 news_updated = refresh_news(conn,stop,limit=12 if priority_only else 25)
                 from myra_app.release1_data import refresh_extra
                 refresh_extra(conn,stop,db,priority_only=priority_only)
+                from myra_app.provider_batch import cooling
+                result["provider_cooldown"]=cooling()
                 result["official_reports"] = reports
+                result["priority_only"]=priority_only
                 result["watchlist_news_updated"] = news_updated
                 try:
                     from myra_app.paper_delivery import refresh as refresh_paper
                     refresh_paper(db)
                 except Exception as exc:
                     result["paper_error"] = str(exc)[:200]
-                result.update(state="partial" if errors or reports["errors"] or result["failures"] or result.get("paper_error") else "checked",
+                result.update(state="partial" if errors or reports["errors"] or result["failures"] or result.get("paper_error") or result.get("provider_cooldown") else "checked",
                               catalog_errors=errors,finished=now().isoformat())
             except Exception as exc:
                 result = {"state":"error","error":str(exc)[:300],"finished":now().isoformat()}

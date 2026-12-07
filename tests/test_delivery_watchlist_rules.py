@@ -20,3 +20,7 @@ class WatchlistRulesTests(unittest.TestCase):
         self.assertEqual(a["swing_status"],"Review swing setup")
         self.assertEqual(a["long_status"],"Review long-term quality")
         self.assertEqual(assess(t,f,"2026-12-04","2026-12-04",datetime(2026,12,6))["long_status"],"More research needed")
+
+    def test_missing_quality_fields_are_unknown(self):
+        a=assess(None,{},None,None,datetime(2026,12,7))
+        self.assertTrue(all(x['passed'] is None for x in a['quality_checks']))
