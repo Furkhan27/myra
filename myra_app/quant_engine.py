@@ -20,15 +20,27 @@ def history(ticker,tech,cache,db=DB):
     rows,source=(local,"EOD2") if len(local)>=len(vendor) and local else (vendor,"Yahoo daily cache")
     return list(reversed([tuple(r) for r in rows])),source
 
-def signals(rows,idx,start=None):
+def signals(rows,idx,start=None,strategy="baseline"):
+    from myra_app.opportunity_rules import PRICE_STRATEGIES,evaluate
+    if strategy not in ("baseline",*PRICE_STRATEGIES):
+        raise ValueError("Filing catalyst lacks a point-in-time archive; historical validation is unavailable.")
+    days=sorted(idx)
+    positions={d:i for i,d in enumerate(days)}
     out={}
     for i in range(64,len(rows)):
         if rows[i][0] not in idx or (start is not None and rows[i][0]<start):
             continue
         window=rows[i-64:i+1]
-        a=swing_context(window,intel.metrics(window),idx,window[-1][0])
-        if a["status"]=="Review swing setup":
-            out[window[-1][0]]=a["relative_nifty_pp"]
+        if strategy=="baseline":
+            a=swing_context(window,intel.metrics(window),idx,window[-1][0])
+            if a["status"]=="Review swing setup":
+                out[window[-1][0]]=a["relative_nifty_pp"]
+        else:
+            end=positions[window[-1][0]]+1
+            subset={d:idx[d] for d in days[max(0,end-65):end]}
+            a=evaluate(window,subset,window[-1][0])
+            match=next((m for m in a["matches"] if m["strategy"]==strategy),None)
+            if match:out[window[-1][0]]=match["rank"]
     return out
 
 def split_sessions(idx):
@@ -37,9 +49,9 @@ def split_sessions(idx):
         raise ValueError("At least 100 benchmark sessions required; run normal data synchronization.")
     return days,int(len(days)*.7)
 
-def sample(rows,idx,days,start,end,horizon,stop,target,fee,slippage):
+def sample(rows,idx,days,start,end,horizon,stop,target,fee,slippage,strategy='baseline'):
     lookup={r[0]:r for r in rows}
-    sig=signals(rows,idx)
+    sig=signals(rows,idx,strategy=strategy)
     trades=[]; missing=0; i=start
     while i+horizon<end:
         if days[i] not in sig:
@@ -52,7 +64,7 @@ def sample(rows,idx,days,start,end,horizon,stop,target,fee,slippage):
         i+=result["sessions"]+1
     return trades,missing
 
-def replay(ticker,horizon=5,stop=3,target=6,fee=.2,slippage=.1,db=DB):
+def replay(ticker,horizon=5,stop=3,target=6,fee=.2,slippage=.1,db=DB,strategy='baseline'):
     q.validate(horizon,stop,target,fee,slippage)
     with closing(core.ro("myra_technical.db",db)) as tech,closing(market.connect(db)) as cache:
         idx=data.benchmark(cache)
@@ -63,18 +75,18 @@ def replay(ticker,horizon=5,stop=3,target=6,fee=.2,slippage=.1,db=DB):
     idx={d:v for d,v in idx.items() if rows[0][0]<=d<=rows[-1][0]}
     days,cut=split_sessions(idx)
     report(15,"Testing earlier sample")
-    first,m1=sample(rows,idx,days,0,cut,horizon,stop,target,fee,slippage)
+    first,m1=sample(rows,idx,days,0,cut,horizon,stop,target,fee,slippage,strategy)
     report(55,"Testing historical holdout")
-    later,m2=sample(rows,idx,days,cut,len(days),horizon,stop,target,fee,slippage)
+    later,m2=sample(rows,idx,days,cut,len(days),horizon,stop,target,fee,slippage,strategy)
     report(90,"Summarizing outcomes")
-    return {"ticker":ticker,"version":q.VERSION,"source":source,"first_date":days[0],"last_date":days[-1],
+    return {"ticker":ticker,"strategy":strategy,"version":q.VERSION if strategy=="baseline" else "r3-early-opportunities-v1/"+strategy,"source":source,"first_date":days[0],"last_date":days[-1],
             "split_date":days[cut],"earlier":q.stats(first),"holdout":q.stats(later),
             "windows":len(first)+len(later),"counts":q.stats(first+later)["counts"],
             "missing_windows":m1+m2,"bootstrap":q.bootstrap(later),"recent_trades":later[-20:],
-            "method":"Exact Release 1 price setup gates, fixed percentage stop/target after next-session open, 70/30 chronological split, no overlap per stock. No sector/fundamental lookahead.",
+            "method":("Exact Release 1 price setup gates" if strategy=="baseline" else "Experimental Release 3 "+strategy+" gates")+", fixed percentage stop/target after next-session open, 70/30 chronological split, no overlap per stock. No sector/fundamental lookahead.",
             "warning":"Historical holdout, not untouched prospective evidence. Current surviving listings, adjusted prices, omitted dividends/rights, costs and incomplete windows can bias results. No profitability claim."}
 
-def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,max_positions=5,risk_pct=1):
+def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,max_positions=5,risk_pct=1,strategy='baseline'):
     q.validate(horizon,stop,target,fee,slippage)
     if not core.positive(capital) or not 1000<=capital<=1e9 or max_positions not in range(1,11) or not core.positive(risk_pct) or risk_pct>2:
         raise ValueError("Capital ₹1,000–1 billion; 1–10 positions; risk 0–2% per trade.")
@@ -92,10 +104,10 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
             lookup={r[0]:r for r in rows}
             bars[t]=lookup
             sources[source]+=1
-            for d,score in signals(rows,idx,days[cut]).items():
+            for d,score in signals(rows,idx,days[cut],strategy).items():
                 if d>=days[cut]:
                     candidates[d].append((score,t))
-    cash=capital; positions={}; trades=[]; curve=[]; peak=capital; dd=0; skipped=0
+    cash=capital; positions={}; trades=[]; curve=[{'date':days[cut],'equity':round(capital,2)}]; peak=capital; dd=0; skipped=0
     for i in range(cut+1,len(days)):
         report(70+int(27*(i-cut-1)/max(1,len(days)-cut-1)),"Simulating cash portfolio",f"{i-cut}/{len(days)-cut-1} sessions")
         d,prior=days[i],days[i-1]
@@ -131,18 +143,18 @@ def portfolio(db=DB,horizon=5,stop=3,target=6,fee=.2,slippage=.1,capital=100000,
         curve.append({"date":d,"equity":round(equity,2)})
     if positions:
         raise RuntimeError("Unexpected unclosed position")
-    return {"version":q.VERSION,"start":days[cut+1],"end":days[-1],"universe":len(universe),"loaded":len(bars),
+    return {"strategy":strategy,"version":q.VERSION if strategy=="baseline" else "r3-early-opportunities-v1/"+strategy,"start":days[cut],"end":days[-1],"universe":len(universe),"loaded":len(bars),
             "sources":dict(sources),"capital":capital,"final_equity":round(cash,2),"net_return_pct":round((cash/capital-1)*100,3),
-            "max_drawdown_pct":round(dd,3),"benchmark_return_pct":round((idx[days[-1]]/idx[days[cut+1]]-1)*100,3),
+            "max_drawdown_pct":round(dd,3),"benchmark_return_pct":round((idx[days[-1]]/idx[days[cut]]-1)*100,3),
             "stats":q.stats(trades),"skipped_missing_entry":skipped,"curve":curve,"recent_trades":trades[-30:],
-            "warning":"Current NIFTY 500 membership, not historical membership. Fixed risk on initial cash, no leverage, no same-day cash reuse, estimated symmetric costs; index is price-only close-to-close. This historical holdout is not prospective validation."}
+            "warning":"Benchmark and strategy chart anchored to initial capital at signal-day close. Current NIFTY 500 membership, not historical membership. Fixed risk on initial cash, no leverage, no same-day cash reuse, estimated symmetric costs; index is price-only close-to-close. This historical holdout is not prospective validation."}
 
 
 # Predeclared alternatives, not a search over arbitrary user-selected thresholds.
 WALK_GRID=((5,3,6),(5,4,8),(10,3,6),(10,4,8))
 
 
-def walk_forward(ticker,fee=.2,slippage=.1,db=DB):
+def walk_forward(ticker,fee=.2,slippage=.1,db=DB,strategy='baseline'):
     q.validate(5,3,6,fee,slippage)
     with closing(core.ro("myra_technical.db",db)) as tech,closing(market.connect(db)) as cache:
         idx=data.benchmark(cache)
@@ -153,10 +165,10 @@ def walk_forward(ticker,fee=.2,slippage=.1,db=DB):
     days=sorted(d for d,v in idx.items() if core.positive(v))
     if len(days)<378:
         raise ValueError("Walk-forward needs at least 378 aligned benchmark sessions.")
-    return walk_windows(rows,idx,days,source,fee,slippage)
+    return walk_windows(rows,idx,days,source,fee,slippage,strategy)
 
 
-def walk_windows(rows,idx,days,source,fee,slippage):
+def walk_windows(rows,idx,days,source,fee,slippage,strategy='baseline'):
     """Rolling 252-session selection, nonoverlapping 63-session forward tests."""
     folds=[]; combined=[]
     starts=list(range(252,len(days)-62,63))
@@ -165,7 +177,7 @@ def walk_windows(rows,idx,days,source,fee,slippage):
         train_start=start-252
         choices=[]
         for horizon,stop,target in WALK_GRID:
-            trades,missing=sample(rows,idx,days,train_start,start,horizon,stop,target,fee,slippage)
+            trades,missing=sample(rows,idx,days,train_start,start,horizon,stop,target,fee,slippage,strategy)
             s=q.stats(trades)
             if s["trades"]>=10 and missing==0:
                 choices.append((s["mean_net_pct"],horizon,stop,target,s))
@@ -180,10 +192,10 @@ def walk_windows(rows,idx,days,source,fee,slippage):
         if best[0]<=0:
             folds.append({**base,"status":"No positive training mean","training":training})
             continue
-        out,missing=sample(rows,idx,days,start,start+63,horizon,stop,target,fee,slippage)
+        out,missing=sample(rows,idx,days,start,start+63,horizon,stop,target,fee,slippage,strategy)
         combined.extend(out)
         folds.append({**base,"status":"Tested","horizon":horizon,"stop":stop,"target":target,
                       "training":training,"forward":q.stats(out),"missing_windows":missing})
-    return {"version":q.VERSION,"source":source,"folds":folds,"aggregate":q.stats(combined),
+    return {"strategy":strategy,"version":q.VERSION if strategy=="baseline" else "r3-early-opportunities-v1/"+strategy,"source":source,"folds":folds,"aggregate":q.stats(combined),
             "bootstrap":q.bootstrap(combined),
             "note":"Fixed four-configuration grid, rolling 252-session selection, 63-session forward windows, minimum ten training trades and positive training mean. Positions do not cross fold boundaries. Tests are historical, not prospective; missing windows and survivorship may bias estimates."}

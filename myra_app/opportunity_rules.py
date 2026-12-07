@@ -86,7 +86,6 @@ def evaluate(rows,idx,expected,filings=()):
         if not all(conditions.values()):continue
         # Reference only: hypothetical next-open entry approximated by last close.
         stop=min(ls[-5:])-.25*atr
-        risk=pct(c,stop) if stop>0 else 100
         if stop<=0 or stop>=c or not .7<=(c-stop)/c*100<=5:continue
         target=c+2*(c-stop)
         # Prefer tighter risk, compression and modest extension over large past gains.

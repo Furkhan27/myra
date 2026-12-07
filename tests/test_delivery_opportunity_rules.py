@@ -7,7 +7,7 @@ def fixture():
     for i in range(65):
         d=(date(2025,1,1)+timedelta(days=i)).isoformat()
         c=100+i*.15 if i<59 else 108.7+(i-59)*.02
-        spread=1.2 if i<60 else .25
+        spread=1.2 if i<60 else .5
         rows.append((d,c,c+spread,c-spread,c,1000000,40))
     return rows,{r[0]:1000+i for i,r in enumerate(rows)}
 

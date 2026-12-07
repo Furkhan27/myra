@@ -43,7 +43,15 @@ def evaluate(ticker,bars,f,tech,val,cache,ctx,db=DB):
     financial=financial_context(data.cached(cache,ticker),f.get("sector"),market.now().date())
     if identity["status"] in ("Inactive in catalog","Symbol not verified"):
         swing["status"]="More market data needed"
-    return {"identity":identity,"swing_analysis":swing,"financial_analysis":financial}
+    from myra_app.opportunity_rules import evaluate as early_evaluate
+    filings=[]
+    if ticker.endswith(".NS"):
+        data.init(cache)
+        filings=[dict(r) for r in cache.execute("SELECT kind,date,title,url FROM release1_filings WHERE symbol=? AND kind='announcement' ORDER BY date DESC LIMIT 30",(ticker[:-3],))]
+    early=early_evaluate(bars,idx,expected,filings)
+    if identity["status"] in ("Inactive in catalog","Symbol not verified"):
+        early.update(status="Incomplete data",matches=[],missing=early["missing"]+[identity["status"]])
+    return {"identity":identity,"swing_analysis":swing,"financial_analysis":financial,"opportunity":early}
 
 
 def quality_status(base,extra):

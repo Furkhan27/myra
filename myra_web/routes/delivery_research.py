@@ -218,11 +218,11 @@ def security_search(q: str = Query(min_length=2,max_length=80)):
 
 @router.get("/quant/replay")
 def quant_replay(ticker: str = Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),
-                 horizon: int=5,stop_pct: float=3,target_pct: float=6,fee_pct: float=.2,slippage_pct: float=.1,x_vantage_progress: str|None=Header(None)):
+                 horizon: int=5,stop_pct: float=3,target_pct: float=6,fee_pct: float=.2,slippage_pct: float=.1,strategy: str="baseline",x_vantage_progress: str|None=Header(None)):
     from myra_app.quant_engine import replay
     try:
         with track(x_vantage_progress,"Time Machine"):
-            return replay(ticker.upper(),horizon,stop_pct,target_pct,fee_pct,slippage_pct)
+            return replay(ticker.upper(),horizon,stop_pct,target_pct,fee_pct,slippage_pct,strategy=strategy)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
@@ -244,7 +244,7 @@ def quant_portfolio(payload: dict,x_vantage_progress: str|None=Header(None)):
         raise HTTPException(status_code=409,detail="A portfolio test is already running.")
     try:
         with track(x_vantage_progress,"Portfolio backtest"):
-            return portfolio(**args)
+            return portfolio(**args,strategy=payload.get("strategy","baseline"))
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
     finally:
@@ -309,11 +309,11 @@ def cloud_generate(payload: dict,x_vantage_progress: str|None=Header(None)):
 
 
 @router.get("/quant/walk-forward")
-def quant_walk_forward(ticker: str=Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),fee_pct: float=.2,slippage_pct: float=.1,x_vantage_progress: str|None=Header(None)):
+def quant_walk_forward(ticker: str=Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]+\.(NS|BO)$"),fee_pct: float=.2,slippage_pct: float=.1,strategy: str="baseline",x_vantage_progress: str|None=Header(None)):
     from myra_app.quant_engine import walk_forward
     try:
         with track(x_vantage_progress,"Walk-forward validation"):
-            return walk_forward(ticker.upper(),fee_pct,slippage_pct)
+            return walk_forward(ticker.upper(),fee_pct,slippage_pct,strategy=strategy)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
 
@@ -344,3 +344,10 @@ def chart(ticker: str=Query(min_length=4,max_length=45,pattern=r"^[A-Za-z0-9&_-]
             return daily(ticker.upper()) if interval=="1d" else intraday(ticker.upper(),automatic=automatic)
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+@router.get("/opportunities")
+def opportunities(x_vantage_progress: str|None=Header(None)):
+    from myra_app.opportunity_engine import screen
+    with track(x_vantage_progress,"Early opportunity discovery"):
+        return screen()
